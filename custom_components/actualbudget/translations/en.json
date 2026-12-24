@@ -1,0 +1,82 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Actual",
+        "description": "Create a key in Actual under Settings → General → Security → API keys, and select the budgets it may open.",
+        "data": {
+          "url": "Server URL",
+          "api_key": "API key",
+          "verify_ssl": "Verify SSL certificate"
+        }
+      },
+      "budget": {
+        "title": "Choose a budget",
+        "data": {
+          "file_id": "Budget",
+          "currency": "Currency code",
+          "encryption_password": "End-to-end encryption password"
+        },
+        "data_description": {
+          "currency": "ISO code such as USD",
+          "encryption_password": "Only for budgets with end-to-end encryption"
+        }
+      },
+      "reauth_confirm": {
+        "title": "New API key",
+        "description": "Actual no longer accepts the key for {name}. Keys are revoked when the server's login method or password changes. Create a new one and paste it here.",
+        "data": { "api_key": "API key" }
+      },
+      "reconfigure": {
+        "title": "Change connection",
+        "data": {
+          "url": "Server URL",
+          "api_key": "API key",
+          "verify_ssl": "Verify SSL certificate"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the server",
+      "ssl_error": "The server's certificate could not be verified",
+      "invalid_auth": "The API key was rejected. It starts with actual_ and needs Actual 26.12 or later.",
+      "no_budgets": "This key cannot open any budget",
+      "budget_not_found": "This key cannot open that budget",
+      "encryption_failed": "The encryption password is missing or wrong",
+      "permission_denied": "The API key is not allowed to do that",
+      "unknown": "Unexpected error. Check the logs."
+    },
+    "abort": {
+      "already_configured": "That budget is already set up",
+      "reauth_successful": "API key updated",
+      "reconfigure_successful": "Connection updated"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Sync every (minutes)",
+          "admin_only": "Show the sidebar panel to administrators only",
+          "allow_edits": "Allow changes from the panel"
+        }
+      }
+    }
+  },
+  "services": {
+    "bank_sync": {
+      "name": "Bank sync",
+      "description": "Downloads new transactions from linked bank accounts into Actual Budget.",
+      "fields": {
+        "config_entry_id": { "name": "Budget", "description": "The budget to sync." }
+      }
+    },
+    "budget_sync": {
+      "name": "Refresh budget",
+      "description": "Pulls the latest changes from the Actual server.",
+      "fields": {
+        "config_entry_id": { "name": "Budget", "description": "The budget to refresh." }
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "domain": "actualbudget",
+  "name": "Actual Budget",
+  "codeowners": ["@sjfehlen"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/sjfehlen/actualbudget-ha",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/sjfehlen/actualbudget-ha/issues",
+  "requirements": ["actualpy==0.23.0"],
+  "version": "1.0.0"
+}
