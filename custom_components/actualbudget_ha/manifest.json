@@ -1,6 +1,6 @@
 {
-  "domain": "actualbudget",
-  "name": "Actual Budget",
+  "domain": "actualbudget_ha",
+  "name": "actualbudget-ha",
   "codeowners": [
     "@sjfehlen"
   ],
@@ -19,5 +19,5 @@
   "requirements": [
     "actualpy==0.23.0"
   ],
-  "version": "1.2.1"
+  "version": "2.0.0"
 }

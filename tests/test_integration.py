@@ -19,7 +19,7 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
-from custom_components.actualbudget.const import DOMAIN
+from custom_components.actualbudget_ha.const import DOMAIN
 
 from .conftest import Server
 
@@ -378,7 +378,7 @@ async def test_repairs_go_away_when_turned_off(hass, server):
 
 async def test_category_notifications(hass, server, hass_ws_client):
     sent = async_mock_service(hass, "notify", "phone")
-    events = async_capture_events(hass, "actualbudget_notification")
+    events = async_capture_events(hass, "actualbudget_ha_notification")
     entry = (await add(hass, server))["result"]
     client = await hass_ws_client(hass)
 

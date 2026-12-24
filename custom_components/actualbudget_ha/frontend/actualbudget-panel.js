@@ -1,5 +1,5 @@
 // Actual Budget panel for Home Assistant.
-// Totals come from the actualbudget/subscribe feed; transaction lists are
+// Totals come from the actualbudget_ha/subscribe feed; transaction lists are
 // fetched on demand. No external imports.
 
 const TABS = [
@@ -284,7 +284,7 @@ class ActualBudgetPanel extends HTMLElement {
           this._error = "";
           this._render();
         },
-        { type: "actualbudget/subscribe" }
+        { type: "actualbudget_ha/subscribe" }
       );
       // The panel may have closed while subscribing
       if (this._connection === connection) this._unsub = unsub;
@@ -363,7 +363,7 @@ class ActualBudgetPanel extends HTMLElement {
     const inst = this._inst;
     inst.options = { ...inst.options, ...changes }; // so a second click builds on the first
     try {
-      await this._hass.callWS({ type: "actualbudget/set_options", entry_id: inst.entry_id, ...changes });
+      await this._hass.callWS({ type: "actualbudget_ha/set_options", entry_id: inst.entry_id, ...changes });
       this._notify("Saved");
     } catch (err) {
       this._notify(err?.message || String(err));
@@ -377,7 +377,7 @@ class ActualBudgetPanel extends HTMLElement {
     this._busy = true;
     this._syncButtons();
     try {
-      const result = await this._hass.callWS({ type: `actualbudget/${type}`, entry_id: inst.entry_id, ...extra });
+      const result = await this._hass.callWS({ type: `actualbudget_ha/${type}`, entry_id: inst.entry_id, ...extra });
       if (done) this._notify(typeof done === "function" ? done(result) : done);
       return true;
     } catch (err) {
@@ -395,7 +395,7 @@ class ActualBudgetPanel extends HTMLElement {
     if (key === this._listKey) return;
     this._listKey = key;
     try {
-      const result = await this._hass.callWS({ type: "actualbudget/transactions", entry_id: inst.entry_id, ...query });
+      const result = await this._hass.callWS({ type: "actualbudget_ha/transactions", entry_id: inst.entry_id, ...query });
       if (this._listKey !== key) return; // a newer request has started
       this._list = result;
     } catch (err) {
@@ -1184,7 +1184,7 @@ class ActualBudgetPanel extends HTMLElement {
     if (!t.transfer && !t.split) {
       try {
         candidates = await this._hass.callWS({
-          type: "actualbudget/transfer_candidates",
+          type: "actualbudget_ha/transfer_candidates",
           entry_id: entry,
           transaction_id: transactionId,
         });

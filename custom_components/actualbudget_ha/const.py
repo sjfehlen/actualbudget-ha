@@ -1,6 +1,6 @@
 """Constants for the Actual Budget integration."""
 
-DOMAIN = "actualbudget"
+DOMAIN = "actualbudget_ha"
 
 CONF_URL = "url"
 CONF_API_KEY = "api_key"

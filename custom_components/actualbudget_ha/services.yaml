@@ -4,7 +4,7 @@ bank_sync:
       required: true
       selector:
         config_entry:
-          integration: actualbudget
+          integration: actualbudget_ha
 
 budget_sync:
   fields:
@@ -12,4 +12,4 @@ budget_sync:
       required: true
       selector:
         config_entry:
-          integration: actualbudget
+          integration: actualbudget_ha
