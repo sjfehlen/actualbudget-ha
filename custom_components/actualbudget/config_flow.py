@@ -26,10 +26,12 @@ from .const import (
     CONF_VERIFY_SSL,
     DEFAULT_ADMIN_ONLY,
     DEFAULT_ALLOW_EDITS,
+    DEFAULT_REPAIRS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     OPT_ADMIN_ONLY,
     OPT_ALLOW_EDITS,
+    OPT_REPAIRS,
     OPT_SCAN_INTERVAL,
 )
 
@@ -164,7 +166,9 @@ class ActualBudgetConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = err.key
             else:
                 if any(b["file_id"] == entry.data[CONF_FILE_ID] for b in budgets):
-                    return self.async_update_reload_and_abort(entry, data=data)
+                    self.hass.config_entries.async_update_entry(entry, data=data)
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                    return self.async_abort(reason=f"{self.source}_successful")
                 errors["base"] = "budget_not_found"
         return self.async_show_form(
             step_id=step_id,
@@ -226,6 +230,10 @@ class ActualBudgetOptionsFlow(OptionsFlow):
                     vol.Required(
                         OPT_ALLOW_EDITS,
                         default=options.get(OPT_ALLOW_EDITS, DEFAULT_ALLOW_EDITS),
+                    ): bool,
+                    vol.Required(
+                        OPT_REPAIRS,
+                        default=options.get(OPT_REPAIRS, DEFAULT_REPAIRS),
                     ): bool,
                 }
             ),

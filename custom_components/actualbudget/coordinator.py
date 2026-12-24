@@ -54,11 +54,11 @@ class ActualBudgetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_sync = dt_util.utcnow()
         return data
 
-    async def async_change(self, method: str, *args: Any) -> None:
+    async def async_change(self, method: str, *args: Any) -> Any:
         """Run a client method that changes the budget and publish the result."""
         self._set_syncing(True)
         try:
-            data = await self.hass.async_add_executor_job(
+            data, result = await self.hass.async_add_executor_job(
                 getattr(self.client, method), dt_util.now().date(), *args
             )
         except InvalidAuth as err:
@@ -69,6 +69,7 @@ class ActualBudgetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             self.last_sync = dt_util.utcnow()
             self.async_set_updated_data(data)
+            return result
         finally:
             self._set_syncing(False)
 

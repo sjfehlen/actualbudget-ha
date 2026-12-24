@@ -21,6 +21,7 @@ from actual.budgets import get_budget_history
 from actual.database import (
     Accounts,
     Categories,
+    Payees,
     ReflectBudgets,
     Transactions,
     ZeroBudgets,
@@ -47,6 +48,8 @@ _LOGGER = logging.getLogger(__name__)
 
 API_KEY_PREFIX = "actual_"
 HISTORY_MONTHS = 13  # months of budget data sent to the panel, plus next month
+SUGGESTION_DAYS = 5  # how far apart the two sides of a suggested transfer may be
+CANDIDATE_DAYS = 31
 
 
 class ActualClientError(Exception):
@@ -141,6 +144,103 @@ def _month_key(month: datetime.date) -> str:
     return month.strftime("%Y-%m")
 
 
+def _days_apart(a: dict[str, Any], b: dict[str, Any]) -> int:
+    first = datetime.date.fromisoformat(a["date"])
+    return abs((first - datetime.date.fromisoformat(b["date"])).days)
+
+
+def _can_link(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two transactions could be the two sides of one transfer."""
+    return (
+        a["account_id"] != b["account_id"]
+        and a["amount"] != 0
+        and a["amount"] == -b["amount"]
+        and not (a["transfer"] or b["transfer"] or a["split"] or b["split"])
+    )
+
+
+def transfer_candidates(
+    transactions: list[dict[str, Any]], transaction_id: str
+) -> list[dict[str, Any]]:
+    """Possible other sides for one transaction, most likely first."""
+    one = next((t for t in transactions if t["id"] == transaction_id), None)
+    if one is None:
+        return []
+    found = [
+        t
+        for t in transactions
+        if _can_link(one, t) and _days_apart(one, t) <= CANDIDATE_DAYS
+    ]
+    return sorted(found, key=lambda t: (not t["needs_category"], _days_apart(one, t)))
+
+
+def _suggest_transfers(
+    transactions: list[dict[str, Any]],
+) -> list[list[dict[str, Any]]]:
+    """Pair up uncategorized transactions that look like one transfer."""
+    by_amount: dict[float, list[dict[str, Any]]] = {}
+    for t in transactions:
+        if t["needs_category"]:
+            by_amount.setdefault(t["amount"], []).append(t)
+    pairs = [
+        (out, back)
+        for amount, group in by_amount.items()
+        if amount < 0
+        for out in group
+        for back in by_amount.get(-amount, [])
+        if _can_link(out, back) and _days_apart(out, back) <= SUGGESTION_DAYS
+    ]
+    used: set[str] = set()
+    result = []
+    for out, back in sorted(pairs, key=lambda p: _days_apart(*p)):
+        if out["id"] not in used and back["id"] not in used:
+            used.update((out["id"], back["id"]))
+            result.append([out, back])
+    return result[:50]
+
+
+def _cash_flow(
+    transactions: list[dict[str, Any]],
+    off_budget: set[str],
+    income_categories: set[str],
+    first_month: str,
+) -> dict[str, dict[str, list]]:
+    """Money into and out of the budget, per month."""
+    months: dict[str, dict[tuple, float]] = {}
+    for t in transactions:
+        month = t["date"][:7]
+        if (
+            month < first_month
+            or t["account_id"] in off_budget
+            or t["starting_balance"]
+            # A transfer only counts when it leaves the budget
+            or (t["transfer"] and t["category_id"] is None and not t["needs_category"])
+        ):
+            continue
+        category = t["category_id"]
+        if category in income_categories or (category is None and t["amount"] > 0):
+            key = ("income", category, t["payee"])
+        else:
+            key = ("expense", category, None)
+        totals = months.setdefault(month, {})
+        totals[key] = totals.get(key, 0) + t["amount"]
+    return {
+        month: {
+            "income": [
+                [category, payee, round(amount, 2)]
+                for (kind, category, payee), amount in totals.items()
+                if kind == "income"
+            ],
+            "expense": [
+                [category, round(amount, 2)]
+                for (kind, category, _), amount in totals.items()
+                if kind == "expense"
+            ],
+        }
+        for month, totals in months.items()
+    }
+
+
 def _add_months(month: datetime.date, count: int) -> datetime.date:
     total = month.year * 12 + month.month - 1 + count
     return datetime.date(total // 12, total % 12 + 1, 1)
@@ -229,6 +329,12 @@ class ActualClient:
         session = self._actual.session
         this_month = today.replace(day=1)
 
+        records = get_accounts(session)
+        bank_linked = sum(
+            1
+            for a in records
+            if a.account_sync_source and a.account_id and not a.closed
+        )
         accounts = [
             {
                 "id": a.id,
@@ -237,7 +343,7 @@ class ActualClient:
                 "off_budget": bool(a.offbudget),
                 "closed": bool(a.closed),
             }
-            for a in get_accounts(session)
+            for a in records
         ]
         account_names = {a["id"]: a["name"] for a in accounts}
         off_budget = {a["id"] for a in accounts if a["off_budget"]}
@@ -270,6 +376,8 @@ class ActualClient:
                     "cleared": bool(t.cleared),
                     "transfer": bool(transfer_to),
                     "needs_category": needs_category,
+                    "split": bool(t.is_child),
+                    "starting_balance": bool(t.starting_balance_flag),
                 }
             )
 
@@ -296,13 +404,6 @@ class ActualClient:
             if m.month >= first_month
         }
 
-        net_worth = []
-        for offset in range(-11, 1):
-            month = _add_months(this_month, offset)
-            end = _add_months(month, 1).isoformat()
-            total = sum(t["amount"] for t in transactions if t["date"] < end)
-            net_worth.append({"month": _month_key(month), "value": round(total, 2)})
-
         currency = get_preference(session, "defaultCurrencyCode")
         return {
             "current_month": _month_key(this_month),
@@ -316,7 +417,14 @@ class ActualClient:
             ),
             "months": months,
             "net_worth": round(sum(a["balance"] for a in accounts), 2),
-            "net_worth_history": net_worth,
+            "cash_flow": _cash_flow(
+                transactions,
+                off_budget,
+                {c["id"] for c in categories if c["is_income"]},
+                _month_key(first_month),
+            ),
+            "bank_linked": bank_linked,
+            "transfer_suggestions": _suggest_transfers(transactions),
             "uncategorized": sum(1 for t in transactions if t["needs_category"]),
             "transactions": transactions,
         }
@@ -353,18 +461,18 @@ class ActualClient:
 
     # -- writing ------------------------------------------------------------
 
-    def _write(self, today: datetime.date, change) -> dict[str, Any]:
-        """Sync, apply a change, push it and return the new snapshot."""
+    def _write(self, today: datetime.date, change) -> tuple[dict[str, Any], Any]:
+        """Sync, apply a change, push it and return the snapshot and result."""
         with self._lock, _translate_errors():
             self._sync()
             try:
-                change(self._actual.session)
+                result = change(self._actual.session)
                 self._actual.commit()
             except BaseException:
                 # The local copy may now differ from the server
                 self._discard()
                 raise
-            return self._snapshot(today)
+            return self._snapshot(today), result
 
     def _require(self, session, model, item_id: str, what: str):
         item = session.exec(select(model).where(model.id == item_id)).first()
@@ -374,7 +482,7 @@ class ActualClient:
 
     def set_budget(
         self, today: datetime.date, month: str, category_id: str, amount: float
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], Any]:
         first = datetime.datetime.strptime(month, "%Y-%m").date()
 
         def change(session) -> None:
@@ -395,7 +503,7 @@ class ActualClient:
 
     def set_category(
         self, today: datetime.date, transaction_id: str, category_id: str | None
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], Any]:
         def change(session) -> None:
             transaction = self._require(
                 session, Transactions, transaction_id, "transaction"
@@ -404,6 +512,18 @@ class ActualClient:
                 raise ActualClientError("Split transactions are categorised in Actual")
             if category_id:
                 self._require(session, Categories, category_id, "category")
+                if transaction.transferred_id:
+                    other = self._require(
+                        session, Transactions, transaction.transferred_id, "transfer"
+                    )
+                    accounts = [
+                        self._require(session, Accounts, t.acct, "account")
+                        for t in (transaction, other)
+                    ]
+                    if not any(a.offbudget for a in accounts):
+                        raise ActualClientError(
+                            "A transfer between budget accounts takes no category"
+                        )
             transaction.category_id = category_id
 
         return self._write(today, change)
@@ -417,7 +537,7 @@ class ActualClient:
         payee: str | None = None,
         category_id: str | None = None,
         notes: str = "",
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], Any]:
         def change(session) -> None:
             account = self._require(session, Accounts, account_id, "account")
             category = (
@@ -437,10 +557,73 @@ class ActualClient:
 
         return self._write(today, change)
 
-    def bank_sync(self, today: datetime.date) -> dict[str, Any]:
-        return self._write(
-            today,
-            lambda session: self._actual.run_bank_sync(
-                run_rules=True, strict_rules=False
-            ),
-        )
+    def link_transfer(
+        self, today: datetime.date, first_id: str, second_id: str
+    ) -> tuple[dict[str, Any], Any]:
+        """Turn two existing transactions into the two sides of a transfer."""
+
+        def change(session) -> None:
+            first = self._require(session, Transactions, first_id, "transaction")
+            second = self._require(session, Transactions, second_id, "transaction")
+            if first.acct == second.acct:
+                raise ActualClientError("A transfer needs two different accounts")
+            if not first.amount or first.amount != -(second.amount or 0):
+                raise ActualClientError("The two amounts must cancel out")
+            if first.transferred_id or second.transferred_id:
+                raise ActualClientError("One of these is already a transfer")
+            if first.is_parent or second.is_parent or first.is_child or second.is_child:
+                raise ActualClientError("Split transactions are linked in Actual")
+
+            accounts = {
+                t.id: self._require(session, Accounts, t.acct, "account")
+                for t in (first, second)
+            }
+            both_on_budget = not any(a.offbudget for a in accounts.values())
+            for one, other in ((first, second), (second, first)):
+                payee = session.exec(
+                    select(Payees).where(
+                        Payees.transfer_acct == other.acct, Payees.tombstone == 0
+                    )
+                ).first()
+                if payee is None:
+                    raise ActualClientError("That account has no transfer payee")
+                one.payee_id = payee.id
+                one.transferred_id = other.id
+                # Money leaving the budget keeps its category on the budget side
+                if both_on_budget or accounts[one.id].offbudget:
+                    one.category_id = None
+
+        return self._write(today, change)
+
+    def bank_sync(self, today: datetime.date) -> tuple[dict[str, Any], Any]:
+        """Sync every linked account, reporting what came in and what did not."""
+
+        def change(session) -> dict[str, Any]:
+            result: dict[str, Any] = {"new": 0, "accounts": 0, "skipped": []}
+            linked = [
+                a
+                for a in get_accounts(session)
+                if a.account_sync_source and a.account_id and not a.closed
+            ]
+            for account in linked:
+                try:
+                    status = self._actual.bank_sync_status(
+                        account.account_sync_source.lower()
+                    )
+                    if not status.data.configured:
+                        result["skipped"].append(
+                            f"{account.name}: this API key has no access to the bank connection"
+                        )
+                        continue
+                    imported = self._actual.run_bank_sync(
+                        account=account, run_rules=True, strict_rules=False
+                    )
+                except Exception as err:  # noqa: BLE001 - one bank must not stop the rest
+                    _LOGGER.warning("Bank sync failed for %s: %s", account.name, err)
+                    result["skipped"].append(f"{account.name}: {err}"[:200])
+                    continue
+                result["accounts"] += 1
+                result["new"] += len(imported)
+            return result
+
+        return self._write(today, change)

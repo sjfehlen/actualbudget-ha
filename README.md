@@ -37,20 +37,45 @@ first.
 
 | Tab | Shows | Can change |
 |---|---|---|
-| Overview | Net worth and its last 12 months, to budget, income, spending, what needs attention | — |
-| Budget | Each category's budgeted, spent and left, by month | Budgeted amounts |
-| Transactions | Search and filter by account, category or uncategorized | Category |
+| Overview | Your favorite categories, a cash flow (Sankey) chart, what needs attention, top spending, recent transactions | — |
+| Budget | Each category's budgeted, spent and left, by month | Budgeted amounts, favorites |
+| Transactions | Search and filter by account, category or uncategorized; possible transfers | Category, transfers |
 | Accounts | On-budget, off-budget and closed balances | — |
 
-The header buttons add a transaction, run a bank sync and refresh.
+The header buttons add a transaction, run a bank sync, refresh and open the settings. **Bank
+sync** imports new transactions from the banks linked in Actual, and only shows when an account
+is linked.
+
+### Transfers
+
+To turn two transactions into one transfer, open either of them and choose the other under
+**Or make it a transfer with**. The amounts must cancel out and the accounts must differ.
+Uncategorized pairs dated within 5 days are also listed under **Possible transfers**. Both
+payees are replaced, so undo a mistake in Actual.
+
+### Favorites
+
+Tap the star next to a category on the Budget tab to show what is left in it on the Overview.
+
+### Settings
+
+The gear button holds theme, accent colour, spacing, text size, card corners, header labels,
+cents, blurred amounts, the opening tab, which Overview sections show and in what order, and
+cash flow options. These are saved for each Home Assistant user. On a phone the cash flow chart
+stops at category groups.
+
+Administrators also see the budget's options there.
 
 ## Options
+
+Under the gear button, or **Configure** on the integration. They apply to everyone.
 
 | Option | Default | |
 |---|---|---|
 | Sync every (minutes) | 15 | |
 | Show the sidebar panel to administrators only | On | |
-| Allow changes from the panel | On | Covers the panel only, not the `bank_sync` action |
+| Allow changes | On | Covers the panel and Repairs, not the `bank_sync` action |
+| Show uncategorized transactions in Repairs | Off | The newest 50, each fixable from Repairs |
 
 Sensors are visible to Home Assistant users like any other entity, whatever the panel setting.
 
@@ -70,7 +95,8 @@ encryption password is stored with the integration's settings.
 
 ## Not supported
 
-Split transactions (categorise them in Actual), transfers, editing or deleting transactions, and
+Split transactions (categorise them in Actual), creating a transfer from scratch, deleting
+transactions, and
 bank sync providers other than GoCardless and SimpleFIN.
 
 ## Tests

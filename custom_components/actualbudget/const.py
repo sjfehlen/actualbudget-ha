@@ -12,9 +12,11 @@ CONF_CURRENCY = "currency"
 OPT_SCAN_INTERVAL = "scan_interval"
 OPT_ADMIN_ONLY = "admin_only"
 OPT_ALLOW_EDITS = "allow_edits"
+OPT_REPAIRS = "uncategorized_repairs"
 
 DEFAULT_SCAN_INTERVAL = 15  # minutes
 DEFAULT_ADMIN_ONLY = True
 DEFAULT_ALLOW_EDITS = True
+DEFAULT_REPAIRS = False
 
 SIGNAL_UPDATED = f"{DOMAIN}_updated"

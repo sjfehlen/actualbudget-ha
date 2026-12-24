@@ -2,10 +2,18 @@
 
 import datetime
 
-from actual.queries import get_budget, get_categories, get_transactions
+from actual.queries import (
+    create_account,
+    create_transaction,
+    get_budget,
+    get_categories,
+    get_transactions,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 from custom_components.actualbudget.const import DOMAIN
 
@@ -227,3 +235,130 @@ async def test_encrypted_budget(hass):
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].state is ConfigEntryState.LOADED
     assert float(state(hass, server, f"account_{server.checking}").state) == 4330
+
+
+async def test_link_two_transactions_as_a_transfer(hass, server, hass_ws_client):
+    def seed():
+        with server.client() as actual:
+            session = actual.session
+            savings = create_account(session, "Savings")
+            create_transaction(session, TODAY, savings, "Deposit", amount=20)
+            actual.commit()
+            return savings.id
+
+    savings = await hass.async_add_executor_job(seed)
+    entry = (await add(hass, server))["result"]
+    client = await hass_ws_client(hass)
+
+    data = entry.runtime_data.data
+    assert data["bank_linked"] == 0
+    [[out, back]] = data["transfer_suggestions"]
+    assert (out["payee"], back["payee"]) == ("Mystery", "Deposit")
+    found = await command(
+        client, entry, "transfer_candidates", transaction_id=out["id"]
+    )
+    assert [t["id"] for t in found["result"]] == [back["id"]]
+
+    reply = await command(
+        client, entry, "link_transfer", first_id=out["id"], second_id=back["id"]
+    )
+    assert reply["success"], reply
+    await hass.async_block_till_done()
+    assert state(hass, server, "uncategorized").state == "0"
+    assert entry.runtime_data.data["transfer_suggestions"] == []
+
+    def check(session):
+        rows = {t.id: t for t in get_transactions(session)}
+        first, second = rows[out["id"]], rows[back["id"]]
+        return (
+            first.transferred_id,
+            second.transferred_id,
+            first.payee.transfer_acct,
+            second.payee.transfer_acct,
+            first.category_id,
+            second.category_id,
+        )
+
+    assert await read(hass, server, check) == (
+        back["id"],
+        out["id"],
+        savings,
+        server.checking,
+        None,
+        None,
+    )
+    # Neither a second link nor a category is allowed now
+    reply = await command(
+        client, entry, "link_transfer", first_id=out["id"], second_id=back["id"]
+    )
+    assert "already a transfer" in reply["error"]["message"]
+    reply = await command(
+        client,
+        entry,
+        "set_category",
+        transaction_id=out["id"],
+        category_id=server.dining,
+    )
+    assert "takes no category" in reply["error"]["message"]
+
+
+async def test_cash_flow(hass, server):
+    entry = (await add(hass, server))["result"]
+    flow = entry.runtime_data.data["cash_flow"][MONTH]
+    assert [row[1:] for row in flow["income"]] == [["Employer", 5000.0]]
+    assert sorted(flow["expense"], key=lambda row: row[1]) == [
+        [server.groceries, -650.0],
+        [None, -20.0],
+    ]
+
+
+async def test_bank_sync_reports_what_happened(hass, server, hass_ws_client):
+    entry = (await add(hass, server))["result"]
+    client = await hass_ws_client(hass)
+    reply = await command(client, entry, "bank_sync")
+    assert reply["result"] == {"new": 0, "accounts": 0, "skipped": []}
+
+
+async def test_uncategorized_repairs(hass, server, hass_ws_client, hass_client):
+    assert await async_setup_component(hass, "repairs", {})
+    entry = (await add(hass, server))["result"]
+    registry = ir.async_get(hass)
+    mine = lambda: [i for i in registry.issues.values() if i.domain == DOMAIN]
+    assert mine() == []
+
+    # Turned on from the panel, without reloading the entry
+    coordinator = entry.runtime_data
+    client = await hass_ws_client(hass)
+    reply = await command(client, entry, "set_options", uncategorized_repairs=True)
+    assert reply["success"], reply
+    await hass.async_block_till_done()
+    assert entry.runtime_data is coordinator
+    [issue] = mine()
+    assert issue.is_fixable
+    assert issue.translation_placeholders["payee"] == "Mystery"
+
+    http = await hass_client()
+    response = await http.post(
+        "/api/repairs/issues/fix", json={"handler": DOMAIN, "issue_id": issue.issue_id}
+    )
+    flow = await response.json()
+    assert flow["step_id"] == "choose", flow
+    response = await http.post(
+        f"/api/repairs/issues/fix/{flow['flow_id']}",
+        json={"choice": f"category:{server.dining}"},
+    )
+    assert (await response.json())["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert mine() == []
+    assert state(hass, server, "uncategorized").state == "0"
+
+
+async def test_repairs_go_away_when_turned_off(hass, server):
+    entry = (await add(hass, server))["result"]
+    registry = ir.async_get(hass)
+    for on in (True, False):
+        hass.config_entries.async_update_entry(
+            entry, options={"uncategorized_repairs": on}
+        )
+        await hass.async_block_till_done()
+        assert sum(i.domain == DOMAIN for i in registry.issues.values()) == int(on)

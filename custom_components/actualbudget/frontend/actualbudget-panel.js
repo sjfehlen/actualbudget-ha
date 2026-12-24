@@ -10,6 +10,69 @@ const TABS = [
 ];
 const PAGE = 100;
 
+const HUES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#4a3aa7", "#e34948", "#e87ba4", "#008300"];
+const PREFS_KEY = "actualbudget_panel";
+const SECTIONS = {
+  summary: "Summary tiles",
+  favorites: "Favorites",
+  attention: "Needs attention",
+  cashflow: "Cash flow",
+  spending: "Top spending",
+  recent: "Recent transactions",
+};
+const PERIODS = [
+  ["month", "This month"],
+  ["last", "Last month"],
+  ["3", "Last 3 months"],
+  ["ytd", "Year to date"],
+  ["12", "Last 12 months"],
+];
+const DEFAULT_PREFS = {
+  theme: "auto",
+  accent: "",
+  density: "comfortable",
+  text: "normal",
+  corners: "default",
+  labels: true,
+  cents: true,
+  privacy: false,
+  startTab: "last",
+  sections: Object.keys(SECTIONS),
+  hiddenSections: [],
+  recent: 8,
+  flowPeriod: "month",
+  flowDetail: "categories",
+  flowIncome: "payee",
+  flowColors: "multi",
+  showHidden: false,
+  favorites: {}, // category ids, per budget
+};
+const THEMES = {
+  light: ["#fafafa", "#ffffff", "#212121", "#727272", "#e0e0e0", "#eeeeee", "#03a9f4"],
+  dark: ["#111111", "#1c1c1c", "#e1e1e1", "#9b9b9b", "#333333", "#282828", "#101e24"],
+};
+const THEME_VARS = [
+  "--primary-background-color",
+  "--card-background-color",
+  "--primary-text-color",
+  "--secondary-text-color",
+  "--divider-color",
+  "--secondary-background-color",
+  "--app-header-background-color",
+];
+const CHOICES = {
+  theme: [["auto", "Follow Home Assistant"], ["light", "Light"], ["dark", "Dark"]],
+  density: [["comfortable", "Comfortable"], ["compact", "Compact"]],
+  text: [["small", "Small"], ["normal", "Normal"], ["large", "Large"]],
+  corners: [["default", "Theme default"], ["square", "Square"], ["round", "Rounded"]],
+  startTab: [["last", "Last used"], ...TABS.map(([id, label]) => [id, label])],
+  recent: [[5, "5"], [8, "8"], [15, "15"]],
+  flowPeriod: PERIODS,
+  flowDetail: [["categories", "Categories"], ["groups", "Groups only"]],
+  flowIncome: [["payee", "Who paid"], ["category", "Income category"]],
+  flowColors: [["multi", "One per group"], ["accent", "Accent only"]],
+};
+
 const esc = (value) =>
   String(value ?? "").replace(
     /[&<>"']/g,
@@ -54,6 +117,7 @@ h2 { font-size:16px; font-weight:500; margin:20px 4px 8px; display:flex; justify
 .tiles { display:grid; gap:8px; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); }
 .card { background:var(--card-background-color); border-radius:var(--ha-card-border-radius, 12px);
   border:1px solid var(--divider-color); padding:14px; min-width:0; }
+main > .tiles:not(:first-child) { margin-top:20px; }
 .label { color:var(--secondary-text-color); font-size:13px; }
 .big { font-size:22px; margin-top:4px; overflow-wrap:anywhere; }
 .good { color:var(--success-color, #2e7d32); } .bad { color:var(--error-color, #db4437); }
@@ -107,7 +171,33 @@ dialog label > input, dialog label > select { display:block; width:100%; margin-
 .toast { position:fixed; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); margin:auto;
   max-width:520px; background:var(--primary-text-color); color:var(--primary-background-color);
   border-radius:8px; padding:12px 16px; z-index:3; }
+:host(.privacy) .money { filter:blur(7px); }
+:host(.compact) .card { padding:8px 10px; }
+:host(.compact) .card.list { padding:0; }
+:host(.compact) .item { min-height:40px; padding:4px 10px; }
+:host(.compact) .table th, :host(.compact) .table td { padding-top:3px; padding-bottom:3px; }
+:host(.compact) .big { font-size:18px; }
+:host(.compact) h2 { margin-top:12px; }
+.bar .icon { display:flex; gap:6px; align-items:center; justify-content:center; padding:0 10px; font:inherit; font-size:14px; }
+.star { background:none; border:0; padding:4px 6px 4px 0; font:inherit; font-size:17px; cursor:pointer;
+  color:var(--secondary-text-color); }
+.star[aria-pressed="true"] { color:#eda100; }
+button.favorite { font:inherit; color:inherit; text-align:left; cursor:pointer; }
+.flow { overflow-x:auto; }
+.flow svg { display:block; }
+.flow text { font-size:12px; fill:var(--primary-text-color); }
+.flow text.money { font-size:11px; fill:var(--secondary-text-color); }
+.flow .node[data-action] { cursor:pointer; }
+h2 select { font-size:13px; min-height:32px; padding:2px 8px; }
+.setting { display:flex; gap:12px; align-items:center; justify-content:space-between; min-height:44px; }
+.setting + .setting { border-top:1px solid var(--divider-color); }
+.setting input[type=checkbox] { min-height:20px; width:20px; flex:none; }
+.setting input[type=number] { width:90px; }
+.setting input[type=color] { width:56px; padding:2px; }
+.setting .act { min-height:32px; padding:2px 10px; }
+.pair .item + .item { border-top:0; }
 @media (max-width: 700px) {
+  .bar .text { display:none; }
   nav { position:fixed; left:0; right:0; bottom:0; z-index:2; padding-bottom:env(safe-area-inset-bottom);
     background:var(--app-header-background-color, var(--primary-color)); }
   nav button { flex:1 1 0; flex-direction:column; gap:2px; padding:6px 2px; font-size:12px; min-height:56px;
@@ -128,6 +218,10 @@ class ActualBudgetPanel extends HTMLElement {
     this._error = "";
     this._tab = localStorage.getItem("actualbudget.tab") || "overview";
     if (!TABS.some(([id]) => id === this._tab)) this._tab = "overview";
+    this._prefs = { ...DEFAULT_PREFS };
+    this._prefsLoaded = false;
+    this._flowPeriod = null;
+    this._candidates = [];
     this._selected = localStorage.getItem("actualbudget.entry");
     this._month = null;
     this._filter = { search: "" };
@@ -142,6 +236,7 @@ class ActualBudgetPanel extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     this._syncMenu();
+    if (!this._prefsLoaded) this._loadPrefs();
     if (hass.connection !== this._connection) this._subscribe();
   }
 
@@ -203,6 +298,62 @@ class ActualBudgetPanel extends HTMLElement {
     return all.find((i) => i.entry_id === this._selected) || all[0];
   }
 
+  // Preferences follow the Home Assistant user across devices
+  async _loadPrefs() {
+    this._prefsLoaded = true;
+    try {
+      const result = await this._hass.callWS({ type: "frontend/get_user_data", key: PREFS_KEY });
+      this._prefs = { ...DEFAULT_PREFS, ...(result?.value || {}) };
+    } catch {
+      this._prefs = { ...DEFAULT_PREFS };
+    }
+    if (this._prefs.startTab !== "last") this._tab = this._prefs.startTab;
+    if (this._main) this._redraw();
+  }
+
+  async _savePrefs(changes, redraw = true) {
+    this._prefs = { ...this._prefs, ...changes };
+    if (redraw) this._redraw();
+    else this._render();
+    try {
+      await this._hass.callWS({ type: "frontend/set_user_data", key: PREFS_KEY, value: this._prefs });
+    } catch (err) {
+      this._notify(err?.message || String(err));
+    }
+  }
+
+  _redraw() {
+    this._applyLook();
+    this._main.innerHTML = "";
+    this._listKey = "";
+    this._list = null;
+    this._render();
+  }
+
+  _applyLook() {
+    const prefs = this._prefs;
+    const style = this.style;
+    THEME_VARS.forEach((name, i) => {
+      if (THEMES[prefs.theme]) style.setProperty(name, THEMES[prefs.theme][i]);
+      else style.removeProperty(name);
+    });
+    if (THEMES[prefs.theme]) style.setProperty("--app-header-text-color", "#fff");
+    else style.removeProperty("--app-header-text-color");
+    style.colorScheme = THEMES[prefs.theme] ? prefs.theme : "";
+    if (prefs.accent) {
+      style.setProperty("--primary-color", prefs.accent);
+      style.setProperty("--app-header-background-color", prefs.accent);
+    } else {
+      style.removeProperty("--primary-color");
+    }
+    const radius = { square: "0px", round: "22px" }[prefs.corners];
+    if (radius) style.setProperty("--ha-card-border-radius", radius);
+    else style.removeProperty("--ha-card-border-radius");
+    this.classList.toggle("compact", prefs.density === "compact");
+    this.classList.toggle("privacy", prefs.privacy);
+    if (this._main) this._main.style.zoom = { small: 0.9, large: 1.15 }[prefs.text] || 1;
+  }
+
   // Run a command; returns true when it worked
   async _call(type, extra = {}, done = "") {
     const inst = this._inst;
@@ -210,8 +361,8 @@ class ActualBudgetPanel extends HTMLElement {
     this._busy = true;
     this._syncButtons();
     try {
-      await this._hass.callWS({ type: `actualbudget/${type}`, entry_id: inst.entry_id, ...extra });
-      if (done) this._notify(done);
+      const result = await this._hass.callWS({ type: `actualbudget/${type}`, entry_id: inst.entry_id, ...extra });
+      if (done) this._notify(typeof done === "function" ? done(result) : done);
       return true;
     } catch (err) {
       this._notify(err?.message || String(err));
@@ -249,9 +400,17 @@ class ActualBudgetPanel extends HTMLElement {
           <ha-menu-button></ha-menu-button>
           <h1>Actual Budget</h1>
           <select id="instance" aria-label="Budget" hidden></select>
-          <button class="icon" data-action="add" title="Add transaction" aria-label="Add transaction"><ha-icon icon="mdi:plus"></ha-icon></button>
-          <button class="icon" data-action="bank_sync" title="Bank sync" aria-label="Bank sync"><ha-icon icon="mdi:bank-transfer"></ha-icon></button>
-          <button class="icon" data-action="sync" title="Refresh" aria-label="Refresh"><ha-icon icon="mdi:refresh"></ha-icon></button>
+          ${[
+            ["add", "mdi:plus", "Add", "Add transaction"],
+            ["bank_sync", "mdi:bank-transfer", "Bank sync", "Import new transactions from your bank"],
+            ["sync", "mdi:refresh", "Refresh", "Fetch the latest from Actual"],
+            ["settings", "mdi:cog", "", "Settings"],
+          ]
+            .map(
+              ([action, icon, label, title]) =>
+                `<button class="icon" data-action="${action}" title="${title}" aria-label="${title}"><ha-icon icon="${icon}"></ha-icon><span class="text">${label}</span></button>`
+            )
+            .join("")}
         </div>
         <nav role="tablist">${TABS.map(
           ([id, label, icon]) =>
@@ -267,7 +426,21 @@ class ActualBudgetPanel extends HTMLElement {
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
     this.shadowRoot.addEventListener("submit", (ev) => this._onSubmit(ev));
     this.shadowRoot.addEventListener("change", (ev) => {
-      if (ev.target.id === "instance") {
+      const { pref, option, section } = ev.target.dataset;
+      const value = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
+      if (pref) {
+        this._savePrefs({ [pref]: pref === "recent" ? Number(value) : value });
+      } else if (section) {
+        const hidden = new Set(this._prefs.hiddenSections);
+        hidden[value ? "delete" : "add"](section);
+        this._savePrefs({ hiddenSections: [...hidden] });
+      } else if (option) {
+        const number = ev.target.type === "number" ? Math.round(Number(value)) : value;
+        this._call("set_options", { [option]: number }, "Saved");
+      } else if (ev.target.id === "period") {
+        this._flowPeriod = value;
+        this._render();
+      } else if (ev.target.id === "instance") {
         this._selected = ev.target.value;
         localStorage.setItem("actualbudget.entry", this._selected);
         this._filter = { search: "" };
@@ -289,6 +462,7 @@ class ActualBudgetPanel extends HTMLElement {
       this._searchTimer = setTimeout(() => this._loadList(this._query()), 250);
     });
     this._syncMenu();
+    this._applyLook();
     this._render();
   }
 
@@ -303,7 +477,13 @@ class ActualBudgetPanel extends HTMLElement {
     const inst = this._inst;
     const busy = this._busy || inst?.syncing;
     for (const button of this.shadowRoot.querySelectorAll(".bar [data-action]")) {
-      button.hidden = !inst || (button.dataset.action !== "sync" && !inst.allow_edits);
+      const action = button.dataset.action;
+      button.querySelector(".text").hidden = !this._prefs.labels;
+      if (action === "settings") continue;
+      button.hidden =
+        !inst ||
+        (action !== "sync" && !inst.allow_edits) ||
+        (action === "bank_sync" && !inst.data.bank_linked);
       button.disabled = busy;
     }
   }
@@ -327,11 +507,18 @@ class ActualBudgetPanel extends HTMLElement {
 
   // ---------------------------------------------------------------- render
 
+  // For HTML; blurred when amounts are hidden
   _money(value, blank = "—") {
+    return `<span class="money">${this._amount(value, blank)}</span>`;
+  }
+
+  // Plain text, for titles and other places that can't hold markup
+  _amount(value, blank = "—") {
     if (value === null || value === undefined) return blank;
     value = value || 0; // negating zero spending would print "-$0.00"
     try {
-      return new Intl.NumberFormat(undefined, { style: "currency", currency: this._inst.currency }).format(value);
+      const whole = this._prefs.cents ? {} : { minimumFractionDigits: 0, maximumFractionDigits: 0 };
+      return new Intl.NumberFormat(undefined, { style: "currency", currency: this._inst.currency, ...whole }).format(value);
     } catch {
       return `${value.toFixed(2)} ${this._inst.currency}`;
     }
@@ -357,9 +544,14 @@ class ActualBudgetPanel extends HTMLElement {
       return;
     }
     const error = inst.error ? `<div class="card banner bad">Sync failed: ${esc(inst.error)}</div>` : "";
+    if (this._tab === "settings") {
+      // Don't rebuild a form that is being typed into
+      if (this.shadowRoot.activeElement?.type !== "number") this._main.innerHTML = error + this._settings();
+      return;
+    }
     if (this._tab === "transactions") return this._renderTransactions(error);
     this._main.innerHTML = error + this[`_${this._tab}`](inst.data);
-    if (this._tab === "overview") this._loadList({ limit: 8 });
+    if (this._tab === "overview") this._loadList({ limit: this._prefs.recent });
     this._renderList();
   }
 
@@ -369,60 +561,298 @@ class ActualBudgetPanel extends HTMLElement {
 
   _overview(data) {
     const month = data.months[data.current_month];
-    const overspent = (month?.groups || []).flatMap((g) => g.categories).filter((c) => c.balance < 0);
-    const spending = (month?.groups || [])
-      .flatMap((g) => g.categories)
+    const categories = (month?.groups || []).flatMap((g) => g.categories);
+    const overspent = categories.filter((c) => c.balance < 0);
+    const spending = categories
       .filter((c) => c.spent < 0)
       .sort((a, b) => a.spent - b.spent)
       .slice(0, 8);
     const most = spending.length ? -spending[0].spent : 0;
-    const values = data.net_worth_history.map((p) => p.value);
-    const high = Math.max(0, ...values);
-    const low = Math.min(0, ...values);
-    const range = high - low || 1;
+    const transfers = data.transfer_suggestions.length;
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-    return `
-      <div class="tiles">
-        ${this._tile("Net worth", this._money(data.net_worth), data.net_worth < 0 ? "bad" : "")}
-        ${month?.to_budget === null || !month ? "" : this._tile("To budget", this._money(month.to_budget), month.to_budget < 0 ? "bad" : "good")}
+    const favorites = this._favorites()
+      .map((id) => categories.find((c) => c.id === id))
+      .filter(Boolean);
+
+    const sections = {
+      favorites: () => `<h2>Favorites</h2>${
+        favorites.length
+          ? `<div class="tiles">${favorites
+              .map((c) => {
+                const spent = Math.max(0, -c.spent);
+                const funds = spent + Math.max(0, c.balance);
+                const used = c.balance < 0 ? 100 : funds ? (spent / funds) * 100 : 0;
+                return `<button class="card favorite" data-action="category" data-id="${esc(c.id)}">
+                  <div class="label">${esc(c.name)}</div>
+                  <div class="big ${c.balance < 0 ? "bad" : "good"}">${this._money(c.balance)}</div>
+                  <div class="label">${c.balance < 0 ? "over" : "left"} · ${this._money(spent)} spent</div>
+                  <div class="meter"><i class="${c.balance < 0 ? "bad" : ""}" style="width:${used}%"></i></div></button>`;
+              })
+              .join("")}</div>`
+          : `<div class="card label">Star a category on the Budget tab to see what's left in it here.</div>`
+      }`,
+      summary: () => `<div class="tiles">
+        ${!month || month.to_budget === null ? "" : this._tile("To budget", this._money(month.to_budget), month.to_budget < 0 ? "bad" : "good")}
         ${this._tile("Income this month", this._money(month?.income))}
         ${this._tile("Spent this month", this._money(month ? -month.spent : null))}
         ${this._tile("Budgeted this month", this._money(month?.budgeted))}
-      </div>
-      <h2>Needs attention</h2>
-      ${
-        data.uncategorized
-          ? `<button class="card banner" data-action="uncategorized">${data.uncategorized} transaction${data.uncategorized === 1 ? "" : "s"} without a category</button>`
-          : ""
-      }
-      ${overspent
-        .map(
-          (c) =>
-            `<button class="card banner bad" data-action="category" data-id="${esc(c.id)}">${esc(c.name)} is overspent by ${this._money(-c.balance)}</button>`
-        )
-        .join("")}
-      ${data.uncategorized || overspent.length ? "" : `<div class="card">All categorised and nothing overspent.</div>`}
-      <h2>Net worth</h2>
-      <div class="card"><div class="bars">${data.net_worth_history
-        .map((p) => {
-          const top = ((high - Math.max(p.value, 0)) / range) * 100;
-          const height = (Math.abs(p.value) / range) * 100;
-          return `<div title="${esc(monthName(p.month))}: ${esc(this._money(p.value))}"><div class="plot">
-            <i class="${p.value < 0 ? "bad" : ""}" style="top:${top}%;height:${height}%"></i></div>${esc(monthName(p.month, "narrow"))}</div>`;
-        })
-        .join("")}</div></div>
-      <h2>Top spending this month</h2>
-      <div class="card list">${
-        spending
+      </div>`,
+      attention: () => `<h2>Needs attention</h2>
+        ${
+          data.uncategorized
+            ? `<button class="card banner" data-action="uncategorized">${plural(data.uncategorized, "transaction")} without a category</button>`
+            : ""
+        }
+        ${transfers ? `<button class="card banner" data-action="uncategorized">${plural(transfers, "possible transfer")} to link</button>` : ""}
+        ${overspent
           .map(
-            (c) => `<button class="item" data-action="category" data-id="${esc(c.id)}">
-              <div class="grow">${esc(c.name)}<div class="meter"><i style="width:${(-c.spent / most) * 100}%"></i></div></div>
-              <span class="amount">${this._money(-c.spent)}</span></button>`
+            (c) =>
+              `<button class="card banner bad" data-action="category" data-id="${esc(c.id)}">${esc(c.name)} is overspent by ${this._money(-c.balance)}</button>`
           )
-          .join("") || `<div class="empty">Nothing spent yet.</div>`
-      }</div>
-      <h2>Recent transactions</h2>
-      <div class="card list" id="list"><div class="empty">Loading…</div></div>`;
+          .join("")}
+        ${data.uncategorized || overspent.length ? "" : `<div class="card">All categorised and nothing overspent.</div>`}`,
+      cashflow: () => this._cashFlow(data),
+      spending: () => `<h2>Top spending this month</h2>
+        <div class="card list">${
+          spending
+            .map(
+              (c) => `<button class="item" data-action="category" data-id="${esc(c.id)}">
+                <div class="grow">${esc(c.name)}<div class="meter"><i style="width:${(-c.spent / most) * 100}%"></i></div></div>
+                <span class="amount">${this._money(-c.spent)}</span></button>`
+            )
+            .join("") || `<div class="empty">Nothing spent yet.</div>`
+        }</div>`,
+      recent: () => `<h2>Recent transactions</h2>
+        <div class="card list" id="list"><div class="empty">Loading…</div></div>`,
+    };
+    const hidden = new Set(this._prefs.hiddenSections);
+    return this._sectionOrder()
+      .filter((id) => !hidden.has(id))
+      .map((id) => sections[id]())
+      .join("");
+  }
+
+  _favorites() {
+    return this._prefs.favorites?.[this._inst.entry_id] || [];
+  }
+
+  _toggleFavorite(categoryId) {
+    const mine = this._favorites();
+    const next = mine.includes(categoryId) ? mine.filter((id) => id !== categoryId) : [...mine, categoryId];
+    this._savePrefs({ favorites: { ...this._prefs.favorites, [this._inst.entry_id]: next } }, false);
+  }
+
+  _sectionOrder() {
+    const known = this._prefs.sections.filter((id) => SECTIONS[id]);
+    return [...known, ...Object.keys(SECTIONS).filter((id) => !known.includes(id))];
+  }
+
+  // ------------------------------------------------------------- cash flow
+
+  _flowMonths(data, period) {
+    const [year, month] = data.current_month.split("-").map(Number);
+    const key = (back) => {
+      const d = new Date(year, month - 1 - back, 1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    };
+    if (period === "last") return [key(1)];
+    const count = period === "ytd" ? month : period === "month" ? 1 : Number(period);
+    return Array.from({ length: count }, (_, i) => key(i));
+  }
+
+  // Sources, the income pool, category groups and categories, with their totals
+  _flowGraph(data, months) {
+    const byId = new Map(data.categories.map((c) => [c.id, c]));
+    const add = (map, key, value) => map.set(key, (map.get(key) || 0) + value);
+    const sources = new Map();
+    const spent = new Map();
+    for (const key of months) {
+      const flow = data.cash_flow[key];
+      if (!flow) continue;
+      for (const [category, payee, amount] of flow.income) {
+        const name =
+          this._prefs.flowIncome === "payee"
+            ? payee || "No payee"
+            : byId.get(category)?.name || "Uncategorized";
+        add(sources, name, amount);
+      }
+      for (const [category, amount] of flow.expense) add(spent, category || "", -amount);
+    }
+    for (const [name, value] of sources) if (value <= 0) sources.delete(name);
+    const groups = new Map();
+    for (const [id, value] of spent) {
+      if (value < 0) add(sources, "Refunds", -value);
+      if (value <= 0) continue;
+      const category = byId.get(id);
+      const name = category?.group || "Uncategorized";
+      if (!groups.has(name)) groups.set(name, { name, value: 0, children: [] });
+      const group = groups.get(name);
+      group.value += value;
+      group.children.push({ id, name: category?.name || "Uncategorized", value });
+    }
+    let income = [...sources].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+    if (income.length > 8) {
+      const rest = income.slice(7).reduce((sum, n) => sum + n.value, 0);
+      income = [...income.slice(0, 7), { name: "Other income", value: rest }];
+    }
+    const out = [...groups.values()].sort((a, b) => b.value - a.value);
+    for (const g of out) g.children.sort((a, b) => b.value - a.value);
+    const totalIn = income.reduce((sum, n) => sum + n.value, 0);
+    const totalOut = out.reduce((sum, n) => sum + n.value, 0);
+    if (totalIn - totalOut > 0.005) out.push({ name: "Left over", value: totalIn - totalOut, children: [], rest: true });
+    if (totalOut - totalIn > 0.005) income.push({ name: "From savings", value: totalOut - totalIn, rest: true });
+    return { income, out, total: Math.max(totalIn, totalOut), totalIn, totalOut };
+  }
+
+  _cashFlow(data) {
+    const period = this._flowPeriod || this._prefs.flowPeriod;
+    const months = this._flowMonths(data, period);
+    const graph = this._flowGraph(data, months);
+    const picker = `<select id="period" aria-label="Cash flow period">${PERIODS.map(
+      ([id, label]) => `<option value="${id}" ${id === period ? "selected" : ""}>${label}</option>`
+    ).join("")}</select>`;
+    const head = `<h2><span>Cash flow</span>${picker}</h2>`;
+    if (!graph.total) return `${head}<div class="card empty">No money moved in this period.</div>`;
+    return `${head}<div class="card">
+      <div class="label">In ${this._money(graph.totalIn)} · Out ${this._money(graph.totalOut)}</div>
+      <div class="flow">${this._sankey(graph, months.length === 1 ? months[0] : null)}</div></div>`;
+  }
+
+  _sankey(graph, month) {
+    const room = Math.min(this.clientWidth || 800, 1100) - 52;
+    // A phone has no room for a column per category
+    const detail = this._prefs.flowDetail === "categories" && room >= 600;
+    const width = Math.max(room, 300);
+    const NODE = 10;
+    const SLOT = 32; // room for a name and an amount
+    const scale = 300 / graph.total;
+    const x = detail ? [0, 0.27, 0.52, 0.77] : [0, 0.34, 0.66];
+    const color = (i) => (this._prefs.flowColors === "multi" ? HUES[i % HUES.length] : "var(--primary-color)");
+
+    // Stack one column; a node's slot is never shorter than its label
+    const stack = (nodes, column) => {
+      let y = 0;
+      for (const node of nodes) {
+        node.h = Math.max(node.value * scale, 2);
+        const slot = Math.max(node.h, SLOT);
+        node.x = x[column] * width;
+        node.y = y + (slot - node.h) / 2;
+        y += slot + 6;
+      }
+      return y;
+    };
+    const children = [];
+    graph.out.forEach((group, i) => {
+      group.color = group.rest ? "var(--success-color, #2e7d32)" : color(i);
+      for (const child of group.children) children.push(Object.assign(child, { parent: group, color: group.color }));
+    });
+    for (const node of graph.income) node.color = node.rest ? "var(--warning-color, #b26a00)" : "var(--success-color, #2e7d32)";
+    const height = Math.max(stack(graph.income, 0), stack(graph.out, 2), detail ? stack(children, 3) : 0, 60);
+    const hub = { name: "Income", value: graph.total, x: x[1] * width, h: graph.total * scale, color: "var(--primary-color)" };
+    hub.y = Math.max(0, (Math.min(height, 360) - hub.h) / 2);
+
+    const band = (from, fromY, to, toY, h, fill) => {
+      const a = from + NODE;
+      const mid = (a + to) / 2;
+      return `<path fill="${fill}" fill-opacity=".3" d="M${a},${fromY}C${mid},${fromY} ${mid},${toY} ${to},${toY}v${h}C${mid},${toY + h} ${mid},${fromY + h} ${a},${fromY + h}Z"/>`;
+    };
+    let links = "";
+    let at = hub.y;
+    for (const node of graph.income) {
+      const h = node.value * scale;
+      links += band(node.x, node.y, hub.x, at, h, node.color);
+      at += h;
+    }
+    at = hub.y;
+    for (const group of graph.out) {
+      const h = group.value * scale;
+      links += band(hub.x, at, group.x, group.y, h, group.color);
+      at += h;
+      if (!detail) continue;
+      let inside = group.y;
+      for (const child of group.children) {
+        const share = child.value * scale;
+        links += band(group.x, inside, child.x, child.y, share, child.color);
+        inside += share;
+      }
+    }
+
+    const span = (x[1] - x[0]) * width - NODE - 8;
+    const clip = (text) => {
+      const most = Math.max(8, Math.floor(span / 7));
+      return text.length > most ? `${text.slice(0, most - 1)}…` : text;
+    };
+    const draw = (node) => {
+      const middle = node.y + node.h / 2;
+      const link = node.id
+        ? `data-action="flow" data-id="${esc(node.id)}" ${month ? `data-month="${month}"` : ""}`
+        : "";
+      return `<g class="node" ${link}><title>${esc(node.name)}${this._prefs.privacy ? "" : `: ${esc(this._amount(node.value))}`}</title>
+        <rect x="${node.x}" y="${node.y}" width="${NODE}" height="${node.h}" rx="2" fill="${node.color}"/>
+        <text x="${node.x + NODE + 6}" y="${middle - 2}">${esc(clip(node.name))}</text>
+        <text class="money" x="${node.x + NODE + 6}" y="${middle + 12}">${esc(this._amount(node.value))}</text></g>`;
+    };
+    const nodes = [...graph.income, hub, ...graph.out, ...(detail ? children : [])].map(draw).join("");
+    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Cash flow from income to spending">${links}${nodes}</svg>`;
+  }
+
+  // -------------------------------------------------------------- settings
+
+  _settings() {
+    const prefs = this._prefs;
+    const select = (name, label) => `<label class="setting"><span>${label}</span><select data-pref="${name}">${CHOICES[name]
+      .map(([value, text]) => `<option value="${value}" ${String(value) === String(prefs[name]) ? "selected" : ""}>${text}</option>`)
+      .join("")}</select></label>`;
+    const toggle = (name, label) =>
+      `<label class="setting"><span>${label}</span><input type="checkbox" data-pref="${name}" ${prefs[name] ? "checked" : ""}></label>`;
+    const hidden = new Set(prefs.hiddenSections);
+    const order = this._sectionOrder();
+    const sections = order
+      .map(
+        (id, i) => `<div class="setting"><label class="grow"><input type="checkbox" data-section="${id}" ${hidden.has(id) ? "" : "checked"}> ${SECTIONS[id]}</label>
+          <span><button class="act" data-action="up" data-id="${id}" aria-label="Move ${SECTIONS[id]} up" ${i ? "" : "disabled"}>↑</button>
+          <button class="act" data-action="down" data-id="${id}" aria-label="Move ${SECTIONS[id]} down" ${i < order.length - 1 ? "" : "disabled"}>↓</button></span></div>`
+      )
+      .join("");
+
+    let integration = "";
+    if (this._hass.user?.is_admin) {
+      const options = this._inst.options;
+      const option = (name, label) =>
+        `<label class="setting"><span>${label}</span><input type="checkbox" data-option="${name}" ${options[name] ? "checked" : ""}></label>`;
+      integration = `<h2>${esc(this._inst.title)} · for everyone</h2><div class="card">
+        ${option("uncategorized_repairs", "Show uncategorized transactions in Repairs")}
+        ${option("allow_edits", "Allow changes from this panel and Repairs")}
+        ${option("admin_only", "Show the panel to administrators only")}
+        <label class="setting"><span>Sync every (minutes)</span><input type="number" min="1" max="1440" data-option="scan_interval" value="${options.scan_interval}"></label>
+      </div>`;
+    }
+    return `
+      <h2>Appearance</h2><div class="card">
+        ${select("theme", "Theme")}
+        <label class="setting"><span>Accent colour</span><span>
+          ${prefs.accent ? `<button class="act" data-action="no_accent">Theme default</button>` : ""}
+          <input type="color" data-pref="accent" value="${esc(prefs.accent || "#03a9f4")}"></span></label>
+        ${select("density", "Spacing")}
+        ${select("text", "Text size")}
+        ${select("corners", "Card corners")}
+        ${toggle("labels", "Label the header buttons")}
+        ${toggle("cents", "Show cents")}
+        ${toggle("privacy", "Blur amounts")}
+        ${select("startTab", "Open on")}
+      </div>
+      <h2>Overview sections</h2><div class="card">${sections}
+        ${select("recent", "Recent transactions shown")}</div>
+      <h2>Cash flow</h2><div class="card">
+        ${select("flowPeriod", "Default period")}
+        ${select("flowDetail", "Detail")}
+        ${select("flowIncome", "Group income by")}
+        ${select("flowColors", "Colours")}
+      </div>
+      <h2>Budget</h2><div class="card">${toggle("showHidden", "Show hidden categories")}</div>
+      ${integration}
+      <div class="buttons"><button class="act" data-action="reset">Reset appearance and layout</button></div>`;
   }
 
   _budget(data) {
@@ -434,6 +864,7 @@ class ActualBudgetPanel extends HTMLElement {
     if (!month) return `<div class="empty">This budget has no months yet.</div>`;
     const at = months.indexOf(this._month);
     const editable = this._inst.allow_edits;
+    const mine = new Set(this._favorites());
 
     return `
       <div class="month">
@@ -448,9 +879,9 @@ class ActualBudgetPanel extends HTMLElement {
         ${this._tile("Income", this._money(month.income))}
       </div>
       ${month.groups
-        .filter((g) => !g.hidden)
+        .filter((g) => this._prefs.showHidden || !g.hidden)
         .map((group) => {
-          const rows = group.categories.filter((c) => !c.hidden);
+          const rows = group.categories.filter((c) => this._prefs.showHidden || !c.hidden);
           return `<h2>${esc(group.name)}</h2><div class="card list"><table class="table">
             <thead><tr><th>Category</th><th>Budgeted</th><th>Spent</th><th>Left</th></tr></thead>
             <tbody>${rows
@@ -459,7 +890,7 @@ class ActualBudgetPanel extends HTMLElement {
                 const funds = spent + Math.max(0, c.balance);
                 const width = funds ? Math.min(100, (spent / funds) * 100) : 0;
                 return `<tr>
-                  <td><button class="link" data-action="category" data-id="${esc(c.id)}" data-month="${esc(this._month)}">${esc(c.name)}</button>
+                  <td><button class="star" data-action="favorite" data-id="${esc(c.id)}" aria-pressed="${mine.has(c.id)}" aria-label="Favorite ${esc(c.name)}" title="Show on Overview">${mine.has(c.id) ? "★" : "☆"}</button><button class="link" data-action="category" data-id="${esc(c.id)}" data-month="${esc(this._month)}">${esc(c.name)}</button>
                     <div class="meter"><i class="${c.balance < 0 ? "bad" : ""}" style="width:${c.balance < 0 ? 100 : width}%"></i></div></td>
                   <td>${
                     editable
@@ -515,6 +946,7 @@ class ActualBudgetPanel extends HTMLElement {
           <button class="act" data-action="toggle_uncategorized">Uncategorized</button>
         </div>
         <div class="toolbar" id="chips"></div>
+        <div id="suggestions"></div>
         <div class="card list" id="list"><div class="empty">Loading…</div></div>
         <div class="buttons"><button class="act" data-action="more" hidden>Show more</button></div>`;
     }
@@ -532,6 +964,18 @@ class ActualBudgetPanel extends HTMLElement {
     this._main.querySelector("#chips").innerHTML = chips.length
       ? `<button class="act solid" data-action="clear">${esc(chips.join(" · "))} ✕</button>`
       : "";
+    const side = (t) => `<div class="item"><div class="grow">${esc(t.account)} · ${esc(t.payee || "No payee")}
+      <div class="label">${esc(dayName(t.date))}</div></div><span class="amount">${this._money(t.amount)}</span></div>`;
+    this._main.querySelector("#suggestions").innerHTML =
+      this._inst.allow_edits && data.transfer_suggestions.length
+        ? `<h2>Possible transfers</h2>${data.transfer_suggestions
+            .slice(0, 5)
+            .map(
+              ([out, back]) => `<div class="card list pair">${side(out)}${side(back)}
+                <div class="item"><div class="grow"></div><button class="act" data-action="suggest" data-id="${esc(out.id)}">Make transfer</button></div></div>`
+            )
+            .join("")}<h2>Transactions</h2>`
+        : "";
     this._loadList(this._query());
     this._renderList();
   }
@@ -577,7 +1021,25 @@ class ActualBudgetPanel extends HTMLElement {
       this._go("transactions");
     };
     if (action === "sync") this._call("sync", {}, "Up to date");
-    else if (action === "bank_sync") this._call("bank_sync", {}, "Bank sync finished");
+    else if (action === "bank_sync") {
+      this._notify("Asking your bank for new transactions…");
+      this._call("bank_sync", {}, (r) => {
+        const got = r.new ? `${r.new} new transaction${r.new === 1 ? "" : "s"}` : "No new transactions";
+        const skipped = r.skipped.length ? ` Skipped ${r.skipped.join("; ")}` : "";
+        return `${got} from ${r.accounts} bank account${r.accounts === 1 ? "" : "s"}.${skipped}`;
+      });
+    } else if (action === "settings") this._go("settings");
+    else if (action === "reset") this._savePrefs({ ...DEFAULT_PREFS, favorites: this._prefs.favorites });
+    else if (action === "favorite") this._toggleFavorite(id);
+    else if (action === "no_accent") this._savePrefs({ accent: "" });
+    else if (action === "up" || action === "down") {
+      const order = this._sectionOrder();
+      const from = order.indexOf(id);
+      const to = from + (action === "up" ? -1 : 1);
+      [order[from], order[to]] = [order[to], order[from]];
+      this._savePrefs({ sections: order });
+    } else if (action === "flow") show({ category_id: id, month });
+    else if (action === "suggest") this._suggestDialog(id);
     else if (action === "add") this._addDialog();
     else if (action === "uncategorized") show({ uncategorized: true });
     else if (action === "category") show({ category_id: id, month: month || this._inst.data.current_month });
@@ -594,7 +1056,7 @@ class ActualBudgetPanel extends HTMLElement {
       this._month = id;
       this._render();
     } else if (action === "budget") this._budgetDialog(id);
-    else if (action === "transaction" && this._inst.allow_edits) this._categoryDialog(id);
+    else if (action === "transaction" && this._inst.allow_edits) this._transactionDialog(id);
     else if (action === "cancel") this._dialog.close();
   }
 
@@ -640,15 +1102,61 @@ class ActualBudgetPanel extends HTMLElement {
     );
   }
 
-  _categoryDialog(transactionId) {
+  async _transactionDialog(transactionId) {
     const t = this._list?.transactions.find((row) => row.id === transactionId);
     if (!t) return;
+    const entry = this._inst.entry_id;
+    let candidates = [];
+    if (!t.transfer && !t.split) {
+      try {
+        candidates = await this._hass.callWS({
+          type: "actualbudget/transfer_candidates",
+          entry_id: entry,
+          transaction_id: transactionId,
+        });
+      } catch (err) {
+        this._notify(err?.message || String(err));
+      }
+    }
+    if (this._inst.entry_id !== entry) return;
+    const takesCategory = !t.transfer || t.needs_category || t.category_id;
+    const category = takesCategory
+      ? `<label>Category<select name="category">${this._categoryOptions(t.category_id)}</select></label>`
+      : `<p class="label">A transfer between budget accounts takes no category.</p>`;
+    const transfer = candidates.length
+      ? `<label>Or make it a transfer with<select name="transfer"><option value="">—</option>${candidates
+          .map(
+            (c) =>
+              `<option value="${esc(c.id)}">${esc(c.account)} · ${esc(dayName(c.date))} · ${esc(c.payee || "No payee")}${c.category ? ` (${esc(c.category)})` : ""}</option>`
+          )
+          .join("")}</select></label>`
+      : t.transfer || t.split
+        ? ""
+        : `<p class="label">No matching transaction in another account to make a transfer with.</p>`;
     this._open(
-      "category",
+      "transaction",
       transactionId,
-      `${t.payee || "No payee"} · ${this._money(t.amount)}`,
-      `<div class="label">${esc(dayName(t.date))} · ${esc(t.account)}</div>
-       <label>Category<select name="category">${this._categoryOptions(t.category_id)}</select></label>`
+      `${t.payee || "No payee"} · ${this._privateAmount(t.amount)}`,
+      `<div class="label">${esc(dayName(t.date))} · ${esc(t.account)}</div>${category}${transfer}`
+    );
+  }
+
+  _privateAmount(value) {
+    return this._prefs.privacy ? "•••" : this._amount(value);
+  }
+
+  _suggestDialog(outId) {
+    const pair = this._inst.data.transfer_suggestions.find(([out]) => out.id === outId);
+    if (!pair) return;
+    const [out, back] = pair;
+    this._open(
+      "link",
+      out.id,
+      `Transfer ${this._privateAmount(back.amount)}`,
+      `<p>From ${esc(out.account)} (${esc(dayName(out.date))}) to ${esc(back.account)} (${esc(dayName(back.date))}).</p>
+       <p class="label">Both payees are replaced by the transfer. To undo it, edit the transactions in Actual.</p>
+       <input type="hidden" name="second" value="${esc(back.id)}">`,
+      "Make transfer"
     );
   }
 
@@ -683,8 +1191,13 @@ class ActualBudgetPanel extends HTMLElement {
     let ok;
     if (kind === "budget") {
       ok = await this._call("set_budget", { month: v.month, category_id: id, amount: Number(v.amount) }, "Budget updated");
-    } else if (kind === "category") {
-      ok = await this._call("set_category", { transaction_id: id, category_id: v.category || null }, "Category saved");
+    } else if (kind === "link") {
+      ok = await this._call("link_transfer", { first_id: id, second_id: v.second }, "Transfer made");
+    } else if (kind === "transaction") {
+      if (v.transfer) ok = await this._call("link_transfer", { first_id: id, second_id: v.transfer }, "Transfer made");
+      else if (v.category !== undefined)
+        ok = await this._call("set_category", { transaction_id: id, category_id: v.category || null }, "Category saved");
+      else ok = true;
     } else {
       ok = await this._call(
         "add_transaction",

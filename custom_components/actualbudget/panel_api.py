@@ -13,13 +13,27 @@ from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .api import transfer_candidates
 from .const import (
     CONF_CURRENCY,
+    DEFAULT_ADMIN_ONLY,
     DEFAULT_ALLOW_EDITS,
+    DEFAULT_REPAIRS,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    OPT_ADMIN_ONLY,
     OPT_ALLOW_EDITS,
+    OPT_REPAIRS,
+    OPT_SCAN_INTERVAL,
     SIGNAL_UPDATED,
 )
+
+OPTION_DEFAULTS = {
+    OPT_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL,
+    OPT_ADMIN_ONLY: DEFAULT_ADMIN_ONLY,
+    OPT_ALLOW_EDITS: DEFAULT_ALLOW_EDITS,
+    OPT_REPAIRS: DEFAULT_REPAIRS,
+}
 
 MONTH = vol.Match(r"^\d{4}-(0[1-9]|1[0-2])$")
 AMOUNT = vol.All(vol.Coerce(float), vol.Range(min=-1e12, max=1e12))
@@ -62,6 +76,7 @@ def _payload(hass: HomeAssistant) -> dict[str, Any]:
                 "title": entry.title,
                 "currency": entry.data[CONF_CURRENCY],
                 "allow_edits": _allow_edits(entry),
+                "options": {**OPTION_DEFAULTS, **entry.options},
                 "syncing": coordinator.syncing,
                 "error": None
                 if coordinator.last_update_success
@@ -128,6 +143,43 @@ async def ws_transactions(hass: HomeAssistant, connection, msg: dict[str, Any]) 
     )
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/transfer_candidates",
+        vol.Required("entry_id"): str,
+        vol.Required("transaction_id"): str,
+    }
+)
+@callback
+def ws_transfer_candidates(
+    hass: HomeAssistant, connection, msg: dict[str, Any]
+) -> None:
+    _check_access(hass, connection)
+    rows = _coordinator(hass, msg["entry_id"]).data["transactions"]
+    connection.send_result(
+        msg["id"], transfer_candidates(rows, msg["transaction_id"])[:20]
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_options",
+        vol.Required("entry_id"): str,
+        vol.Optional(OPT_SCAN_INTERVAL): vol.All(int, vol.Range(min=1, max=1440)),
+        vol.Optional(OPT_ADMIN_ONLY): bool,
+        vol.Optional(OPT_ALLOW_EDITS): bool,
+        vol.Optional(OPT_REPAIRS): bool,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_set_options(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    entry = _coordinator(hass, msg["entry_id"]).config_entry
+    changes = {key: msg[key] for key in OPTION_DEFAULTS if key in msg}
+    hass.config_entries.async_update_entry(entry, options={**entry.options, **changes})
+    connection.send_result(msg["id"])
+
+
 def _change_command(command: str, schema: dict, method: str, args):
     """A websocket command that changes the budget through the coordinator."""
 
@@ -152,7 +204,8 @@ def _change_command(command: str, schema: dict, method: str, args):
                 raise HomeAssistantError(
                     "Changes are turned off in this budget's options"
                 )
-            await coordinator.async_change(method, *args(msg))
+            result = await coordinator.async_change(method, *args(msg))
+            return connection.send_result(msg["id"], result)
         connection.send_result(msg["id"])
 
     return handler
@@ -161,6 +214,14 @@ def _change_command(command: str, schema: dict, method: str, args):
 COMMANDS = (
     ws_subscribe,
     ws_transactions,
+    ws_transfer_candidates,
+    ws_set_options,
+    _change_command(
+        "link_transfer",
+        {vol.Required("first_id"): str, vol.Required("second_id"): str},
+        "link_transfer",
+        lambda msg: (msg["first_id"], msg["second_id"]),
+    ),
     _change_command("sync", {}, None, lambda msg: ()),
     _change_command("bank_sync", {}, "bank_sync", lambda msg: ()),
     _change_command(

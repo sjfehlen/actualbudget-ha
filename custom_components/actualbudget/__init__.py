@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from datetime import timedelta
 from pathlib import Path
 
 import voluptuous as vol
@@ -14,7 +15,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
-from . import panel, panel_api
+from . import panel, panel_api, problem_repairs
 from .api import ActualClient
 from .const import (
     CONF_API_KEY,
@@ -23,8 +24,10 @@ from .const import (
     CONF_URL,
     CONF_VERIFY_SSL,
     DEFAULT_ADMIN_ONLY,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     OPT_ADMIN_ONLY,
+    OPT_SCAN_INTERVAL,
     SIGNAL_UPDATED,
 )
 from .coordinator import ActualBudgetConfigEntry, ActualBudgetCoordinator
@@ -95,24 +98,39 @@ async def async_setup_entry(
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     @callback
-    def notify() -> None:
+    def updated() -> None:
+        problem_repairs.async_sync(hass, entry)
         async_dispatcher_send(hass, SIGNAL_UPDATED)
 
-    entry.async_on_unload(coordinator.async_add_listener(notify))
-    entry.async_on_unload(entry.add_update_listener(_async_reload))
+    entry.async_on_unload(coordinator.async_add_listener(updated))
+    entry.async_on_unload(entry.add_update_listener(_async_apply_options))
+    await _async_register_panel(hass, entry)
+    updated()
+    return True
 
-    # The sidebar entry is admin-only if any budget asks for that
+
+async def _async_register_panel(
+    hass: HomeAssistant, entry: ActualBudgetConfigEntry
+) -> None:
+    """The sidebar entry is admin-only if any budget asks for that."""
     admin_only = any(
         e.options.get(OPT_ADMIN_ONLY, DEFAULT_ADMIN_ONLY)
         for e in [entry, *_loaded_entries(hass, entry.entry_id)]
     )
     await panel.async_register_panel(hass, admin_only)
-    notify()
-    return True
 
 
-async def _async_reload(hass: HomeAssistant, entry: ActualBudgetConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+async def _async_apply_options(
+    hass: HomeAssistant, entry: ActualBudgetConfigEntry
+) -> None:
+    """Apply changed options without a reload, so an open panel stays put."""
+    coordinator = entry.runtime_data
+    coordinator.update_interval = timedelta(
+        minutes=entry.options.get(OPT_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+    )
+    await _async_register_panel(hass, entry)
+    coordinator.async_update_listeners()
+    await coordinator.async_request_refresh()
 
 
 async def async_unload_entry(
@@ -131,7 +149,8 @@ async def async_unload_entry(
 async def async_remove_entry(
     hass: HomeAssistant, entry: ActualBudgetConfigEntry
 ) -> None:
-    """Delete the local copy of the budget."""
+    """Delete the local copy of the budget and its repairs."""
+    problem_repairs.async_clear(hass, entry.entry_id)
     await hass.async_add_executor_job(
         shutil.rmtree, _data_dir(hass, entry.data[CONF_FILE_ID]), True
     )
