@@ -29,7 +29,6 @@ const PERIODS = [
 ];
 const DEFAULT_PREFS = {
   theme: "auto",
-  accent: "",
   density: "comfortable",
   text: "normal",
   corners: "default",
@@ -53,8 +52,8 @@ const REASONS = [
   ["spent", "Spending"],
 ];
 const THEMES = {
-  light: ["#fafafa", "#ffffff", "#212121", "#727272", "#e0e0e0", "#eeeeee", "#03a9f4"],
-  dark: ["#111111", "#1c1c1c", "#e1e1e1", "#9b9b9b", "#333333", "#282828", "#101e24"],
+  light: ["#fafafa", "#ffffff", "#212121", "#727272", "#e0e0e0", "#eeeeee"],
+  dark: ["#111111", "#1c1c1c", "#e1e1e1", "#9b9b9b", "#333333", "#282828"],
 };
 const THEME_VARS = [
   "--primary-background-color",
@@ -63,7 +62,6 @@ const THEME_VARS = [
   "--secondary-text-color",
   "--divider-color",
   "--secondary-background-color",
-  "--app-header-background-color",
 ];
 const CHOICES = {
   theme: [["auto", "Follow Home Assistant"], ["light", "Light"], ["dark", "Dark"]],
@@ -348,15 +346,7 @@ class ActualBudgetPanel extends HTMLElement {
       if (THEMES[prefs.theme]) style.setProperty(name, THEMES[prefs.theme][i]);
       else style.removeProperty(name);
     });
-    if (THEMES[prefs.theme]) style.setProperty("--app-header-text-color", "#fff");
-    else style.removeProperty("--app-header-text-color");
     style.colorScheme = THEMES[prefs.theme] ? prefs.theme : "";
-    if (prefs.accent) {
-      style.setProperty("--primary-color", prefs.accent);
-      style.setProperty("--app-header-background-color", prefs.accent);
-    } else {
-      style.removeProperty("--primary-color");
-    }
     const radius = { square: "0px", round: "22px" }[prefs.corners];
     if (radius) style.setProperty("--ha-card-border-radius", radius);
     else style.removeProperty("--ha-card-border-radius");
@@ -917,9 +907,6 @@ class ActualBudgetPanel extends HTMLElement {
     return `
       <h2>Appearance</h2><div class="card">
         ${select("theme", "Theme")}
-        <label class="setting"><span>Accent colour</span><span>
-          ${prefs.accent ? `<button class="act" data-action="no_accent">Theme default</button>` : ""}
-          <input type="color" data-pref="accent" value="${esc(prefs.accent || "#03a9f4")}"></span></label>
         ${select("density", "Spacing")}
         ${select("text", "Text size")}
         ${select("corners", "Card corners")}
@@ -1117,7 +1104,6 @@ class ActualBudgetPanel extends HTMLElement {
     } else if (action === "settings") this._go("settings");
     else if (action === "reset") this._savePrefs({ ...DEFAULT_PREFS, favorites: this._prefs.favorites });
     else if (action === "favorite") this._toggleFavorite(id);
-    else if (action === "no_accent") this._savePrefs({ accent: "" });
     else if (action === "up" || action === "down") {
       const order = this._sectionOrder();
       const from = order.indexOf(id);

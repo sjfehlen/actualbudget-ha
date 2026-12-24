@@ -27,6 +27,23 @@ class CategorizeFlow(RepairsFlow):
     ) -> data_entry_flow.FlowResult:
         return await self.async_step_choose()
 
+    @staticmethod
+    def _options(coordinator, transaction_id: str) -> list:
+        rows = coordinator.data["transactions"]
+        return [
+            selector.SelectOptionDict(
+                value=f"category:{c['id']}", label=f"{c['group']}: {c['name']}"
+            )
+            for c in coordinator.data["categories"]
+            if not c["hidden"]
+        ] + [
+            selector.SelectOptionDict(
+                value=f"transfer:{t['id']}",
+                label=f"Transfer with {t['account']} on {t['date']} ({t['payee'] or 'no payee'})",
+            )
+            for t in transfer_candidates(rows, transaction_id)[:5]
+        ]
+
     async def async_step_choose(
         self, user_input: dict[str, str] | None = None
     ) -> data_entry_flow.FlowResult:
@@ -50,9 +67,14 @@ class CategorizeFlow(RepairsFlow):
             "account": transaction["account"],
             "error": "",
         }
+        options = self._options(coordinator, transaction_id)
         if user_input is not None:
-            kind, _, item_id = user_input["choice"].partition(":")
+            choice = user_input["choice"]
+            kind, _, item_id = choice.partition(":")
             try:
+                # The search box lets any text through
+                if choice not in {o["value"] for o in options}:
+                    raise HomeAssistantError("Pick one of the listed choices")
                 if kind == "transfer":
                     await coordinator.async_change(
                         "link_transfer", transaction_id, item_id
@@ -67,19 +89,6 @@ class CategorizeFlow(RepairsFlow):
             else:
                 return self.async_create_entry(data={})
 
-        options = [
-            selector.SelectOptionDict(
-                value=f"category:{c['id']}", label=f"{c['group']}: {c['name']}"
-            )
-            for c in coordinator.data["categories"]
-            if not c["hidden"]
-        ] + [
-            selector.SelectOptionDict(
-                value=f"transfer:{t['id']}",
-                label=f"Transfer with {t['account']} on {t['date']} ({t['payee'] or 'no payee'})",
-            )
-            for t in transfer_candidates(rows, transaction_id)[:5]
-        ]
         return self.async_show_form(
             step_id="choose",
             data_schema=vol.Schema(
@@ -88,6 +97,8 @@ class CategorizeFlow(RepairsFlow):
                         selector.SelectSelectorConfig(
                             options=options,
                             mode=selector.SelectSelectorMode.DROPDOWN,
+                            # What gives the list a search box you can type in
+                            custom_value=True,
                         )
                     )
                 }

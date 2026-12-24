@@ -347,6 +347,14 @@ async def test_uncategorized_repairs(hass, server, hass_ws_client, hass_client):
     )
     flow = await response.json()
     assert flow["step_id"] == "choose", flow
+    assert flow["data_schema"][0]["selector"]["select"]["custom_value"]
+    # Text typed into the search box that matches nothing changes nothing
+    response = await http.post(
+        f"/api/repairs/issues/fix/{flow['flow_id']}", json={"choice": "groc"}
+    )
+    flow = await response.json()
+    assert flow["errors"] == {"base": "failed"}, flow
+    assert len(mine()) == 1
     response = await http.post(
         f"/api/repairs/issues/fix/{flow['flow_id']}",
         json={"choice": f"category:{server.dining}"},

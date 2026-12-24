@@ -59,7 +59,7 @@ Tap the star next to a category on the Budget tab to show what is left in it on 
 
 ### Settings
 
-The gear button holds theme, accent colour, spacing, text size, card corners, header labels,
+The gear button holds theme, spacing, text size, card corners, header labels,
 cents, blurred amounts, the opening tab, which Overview sections show and in what order, and
 cash flow options. These are saved for each Home Assistant user. On a phone the cash flow chart
 stops at category groups.
