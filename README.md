@@ -1,5 +1,9 @@
 # Actual Budget for Home Assistant
 
+[![Latest release](https://img.shields.io/github/v/release/sjfehlen/actualbudget-ha)](https://github.com/sjfehlen/actualbudget-ha/releases/latest)
+[![Validate](https://github.com/sjfehlen/actualbudget-ha/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/sjfehlen/actualbudget-ha/actions/workflows/validate.yml)
+[![hassfest](https://github.com/sjfehlen/actualbudget-ha/actions/workflows/hassfest.yml/badge.svg?branch=main)](https://github.com/sjfehlen/actualbudget-ha/actions/workflows/hassfest.yml)
+
 A custom integration for [Actual Budget](https://actualbudget.org) that signs in with an
 **API key**, and adds an **Actual Budget** panel to the sidebar.
 
@@ -23,12 +27,30 @@ Good to know:
 
 ## Install
 
-1. HACS → ⋮ → **Custom repositories** → add `https://github.com/sjfehlen/actualbudget-ha` as an
-   *Integration*, then download it.
-2. Restart Home Assistant.
-3. **Settings → Devices & services → Add integration → Actual Budget**.
-4. Enter the server URL and API key, then pick the budget. Turn off *Verify SSL certificate* for
-   a server with a self-signed certificate.
+### 1. Download
+
+[![Open this repository in your Home Assistant Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=sjfehlen&repository=actualbudget-ha&category=integration)
+
+Select **Install** (**Download** in HACS), then restart Home Assistant.
+
+If the button does not work, add the repository by hand:
+
+- **Home Assistant 2026.11 or later:** **Settings → Marketplace → Add from link**, enter
+  `https://github.com/sjfehlen/actualbudget-ha`, then open it and install it.
+- **Earlier, with HACS:** **HACS → ⋮ → Custom repositories**, add the same address as an
+  *Integration*, then download it.
+
+Without either, copy `custom_components/actualbudget` from the
+[latest release](https://github.com/sjfehlen/actualbudget-ha/releases/latest) into your
+`config/custom_components` folder and restart.
+
+### 2. Set up
+
+[![Add the integration to your Home Assistant.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=actualbudget)
+
+Or go to **Settings → Devices & services → Add integration → Actual Budget**. Enter the server
+URL and API key, then pick the budget. Turn off *Verify SSL certificate* for a server with a
+self-signed certificate.
 
 The domain is `actualbudget`. If another integration with that domain is installed, remove it
 first.
