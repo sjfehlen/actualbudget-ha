@@ -52,14 +52,6 @@ Or go to **Settings → Devices & services → Add integration → actualbudget-
 URL and API key, then pick the budget. Turn off *Verify SSL certificate* for a server with a
 self-signed certificate.
 
-### Upgrading from 1.x
-
-2.0.0 changes the domain from `actualbudget` to `actualbudget_ha`, so Home Assistant sees a new
-integration. Before updating, delete the old entry under **Settings → Devices & services**. Then
-update, restart, delete `config/custom_components/actualbudget` if it is still there, restart
-again and set the integration up with your API key. Budget options and notification rules start
-fresh, and automations need the new action and event names.
-
 ## The panel
 
 | Tab | Shows | Can change |

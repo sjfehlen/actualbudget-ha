@@ -13,5 +13,3 @@ jobs:
         uses: "hacs/action@main"
         with:
           category: "integration"
-          # Repository listing details, only needed for the HACS default store
-          ignore: "description topics"
