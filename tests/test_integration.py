@@ -14,6 +14,10 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import (
+    async_capture_events,
+    async_mock_service,
+)
 
 from custom_components.actualbudget.const import DOMAIN
 
@@ -362,3 +366,70 @@ async def test_repairs_go_away_when_turned_off(hass, server):
         )
         await hass.async_block_till_done()
         assert sum(i.domain == DOMAIN for i in registry.issues.values()) == int(on)
+
+
+async def test_category_notifications(hass, server, hass_ws_client):
+    sent = async_mock_service(hass, "notify", "phone")
+    events = async_capture_events(hass, "actualbudget_notification")
+    entry = (await add(hass, server))["result"]
+    client = await hass_ws_client(hass)
+
+    rules = {
+        "targets": ["phone"],
+        "low_percent": 20,
+        "categories": {"*": ["overspent"], server.dining: ["low", "spent"]},
+    }
+    reply = await command(client, entry, "set_options", notifications=rules)
+    assert reply["success"], reply
+    await hass.async_block_till_done()
+    # Groceries was overspent already, so turning the rule on says nothing
+    assert sent == []
+
+    async def change(kind, **data):
+        reply = await command(client, entry, kind, **data)
+        assert reply["success"], reply
+        await hass.async_block_till_done()
+        messages = [call.data["message"] for call in sent]
+        sent.clear()
+        return messages
+
+    await change("set_budget", month=MONTH, category_id=server.dining, amount=100)
+
+    def buy(amount, payee):
+        return {
+            "account_id": server.checking,
+            "date": TODAY.isoformat(),
+            "amount": -amount,
+            "payee": payee,
+            "category_id": server.dining,
+        }
+
+    assert await change("add_transaction", **buy(85, "Diner")) == [
+        "Running low: 15.00 USD left (15%, alert at 20%).",
+        "New spending: 85.00 USD at Diner. 15.00 USD left.",
+    ]
+    assert await change("add_transaction", **buy(40, "Cafe")) == [
+        "Overspent: 25.00 USD over budget.",
+        "New spending: 40.00 USD at Cafe. 25.00 USD over.",
+    ]
+    # Nothing is repeated on the next sync
+    assert await change("sync") == []
+    assert [e.data["reason"] for e in events] == ["low", "spent", "overspent", "spent"]
+
+    # The options dialog keeps what only the panel edits
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "scan_interval": 30,
+            "admin_only": True,
+            "allow_edits": True,
+            "uncategorized_repairs": False,
+        },
+    )
+    await hass.async_block_till_done()
+    assert entry.options["notifications"]["targets"] == ["phone"]
+
+    reply = await command(client, entry, "test_notification")
+    assert reply["success"], reply
+    assert sent[0].data["message"] == "Test: notifications are working."

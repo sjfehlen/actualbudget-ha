@@ -23,10 +23,12 @@ from .const import (
     DOMAIN,
     OPT_ADMIN_ONLY,
     OPT_ALLOW_EDITS,
+    OPT_NOTIFICATIONS,
     OPT_REPAIRS,
     OPT_SCAN_INTERVAL,
     SIGNAL_UPDATED,
 )
+from .notifications import ALL_CATEGORIES, REASONS, async_send, notify_services
 
 OPTION_DEFAULTS = {
     OPT_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL,
@@ -88,7 +90,7 @@ def _payload(hass: HomeAssistant) -> dict[str, Any]:
                 "revision": coordinator.last_sync and coordinator.last_sync.timestamp(),
             }
         )
-    return {"instances": instances}
+    return {"instances": instances, "notify_targets": notify_services(hass)}
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
@@ -169,14 +171,43 @@ def ws_transfer_candidates(
         vol.Optional(OPT_ADMIN_ONLY): bool,
         vol.Optional(OPT_ALLOW_EDITS): bool,
         vol.Optional(OPT_REPAIRS): bool,
+        vol.Optional(OPT_NOTIFICATIONS): {
+            vol.Required("targets"): [str],
+            vol.Required("low_percent"): vol.All(int, vol.Range(min=1, max=90)),
+            vol.Required("categories"): {
+                vol.Any(ALL_CATEGORIES, str): [vol.In(REASONS)]
+            },
+        },
     }
 )
 @websocket_api.require_admin
 @callback
 def ws_set_options(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     entry = _coordinator(hass, msg["entry_id"]).config_entry
-    changes = {key: msg[key] for key in OPTION_DEFAULTS if key in msg}
+    keys = (*OPTION_DEFAULTS, OPT_NOTIFICATIONS)
+    changes = {key: msg[key] for key in keys if key in msg}
     hass.config_entries.async_update_entry(entry, options={**entry.options, **changes})
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/test_notification",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_test_notification(
+    hass: HomeAssistant, connection, msg: dict[str, Any]
+) -> None:
+    entry = _coordinator(hass, msg["entry_id"]).config_entry
+    targets = entry.options.get(OPT_NOTIFICATIONS, {}).get("targets", [])
+    if not targets:
+        raise HomeAssistantError("Choose where to send notifications first")
+    await async_send(
+        hass, targets, f"Budget: {entry.title}", "Test: notifications are working."
+    )
     connection.send_result(msg["id"])
 
 
@@ -216,6 +247,7 @@ COMMANDS = (
     ws_transactions,
     ws_transfer_candidates,
     ws_set_options,
+    ws_test_notification,
     _change_command(
         "link_transfer",
         {vol.Required("first_id"): str, vol.Required("second_id"): str},

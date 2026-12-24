@@ -213,7 +213,10 @@ class ActualBudgetOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            # Keep what only the panel edits, such as notifications
+            return self.async_create_entry(
+                data={**self.config_entry.options, **user_input}
+            )
         options = self.config_entry.options
         return self.async_show_form(
             step_id="init",

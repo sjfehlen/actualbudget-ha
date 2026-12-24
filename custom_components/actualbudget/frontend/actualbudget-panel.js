@@ -47,6 +47,11 @@ const DEFAULT_PREFS = {
   showHidden: false,
   favorites: {}, // category ids, per budget
 };
+const REASONS = [
+  ["overspent", "Overspent"],
+  ["low", "Running low"],
+  ["spent", "Spending"],
+];
 const THEMES = {
   light: ["#fafafa", "#ffffff", "#212121", "#727272", "#e0e0e0", "#eeeeee", "#03a9f4"],
   dark: ["#111111", "#1c1c1c", "#e1e1e1", "#9b9b9b", "#333333", "#282828", "#101e24"],
@@ -196,6 +201,9 @@ h2 select { font-size:13px; min-height:32px; padding:2px 8px; }
 .setting input[type=color] { width:56px; padding:2px; }
 .setting .act { min-height:32px; padding:2px 10px; }
 .pair .item + .item { border-top:0; }
+details summary { cursor:pointer; min-height:44px; line-height:44px; font-weight:500; padding:0 4px; margin-top:12px; }
+details .table input { width:20px; min-height:20px; }
+details .table th:not(:first-child), details .table td:not(:first-child) { text-align:center; }
 @media (max-width: 700px) {
   .bar .text { display:none; }
   nav { position:fixed; left:0; right:0; bottom:0; z-index:2; padding-bottom:env(safe-area-inset-bottom);
@@ -222,6 +230,8 @@ class ActualBudgetPanel extends HTMLElement {
     this._prefsLoaded = false;
     this._flowPeriod = null;
     this._candidates = [];
+    this._targets = [];
+    this._notifyOpen = false;
     this._selected = localStorage.getItem("actualbudget.entry");
     this._month = null;
     this._filter = { search: "" };
@@ -272,6 +282,7 @@ class ActualBudgetPanel extends HTMLElement {
       const unsub = await connection.subscribeMessage(
         (message) => {
           this._instances = message.instances;
+          this._targets = message.notify_targets || [];
           this._error = "";
           this._render();
         },
@@ -352,6 +363,21 @@ class ActualBudgetPanel extends HTMLElement {
     this.classList.toggle("compact", prefs.density === "compact");
     this.classList.toggle("privacy", prefs.privacy);
     if (this._main) this._main.style.zoom = { small: 0.9, large: 1.15 }[prefs.text] || 1;
+  }
+
+  _notifications() {
+    return { targets: [], low_percent: 20, categories: {}, ...(this._inst.options.notifications || {}) };
+  }
+
+  async _setOptions(changes) {
+    const inst = this._inst;
+    inst.options = { ...inst.options, ...changes }; // so a second click builds on the first
+    try {
+      await this._hass.callWS({ type: "actualbudget/set_options", entry_id: inst.entry_id, ...changes });
+      this._notify("Saved");
+    } catch (err) {
+      this._notify(err?.message || String(err));
+    }
   }
 
   // Run a command; returns true when it worked
@@ -436,7 +462,23 @@ class ActualBudgetPanel extends HTMLElement {
         this._savePrefs({ hiddenSections: [...hidden] });
       } else if (option) {
         const number = ev.target.type === "number" ? Math.round(Number(value)) : value;
-        this._call("set_options", { [option]: number }, "Saved");
+        this._setOptions({ [option]: number });
+      } else if (ev.target.dataset.target) {
+        const mine = this._notifications();
+        const targets = new Set(mine.targets);
+        targets[value ? "add" : "delete"](ev.target.dataset.target);
+        this._setOptions({ notifications: { ...mine, targets: [...targets] } });
+      } else if (ev.target.dataset.reason) {
+        const mine = this._notifications();
+        const { category, reason } = ev.target.dataset;
+        const reasons = new Set(mine.categories[category] || []);
+        reasons[value ? "add" : "delete"](reason);
+        const categories = { ...mine.categories, [category]: [...reasons] };
+        if (!reasons.size) delete categories[category];
+        this._setOptions({ notifications: { ...mine, categories } });
+      } else if (ev.target.id === "low") {
+        const percent = Math.min(90, Math.max(1, Math.round(Number(value)) || 20));
+        this._setOptions({ notifications: { ...this._notifications(), low_percent: percent } });
       } else if (ev.target.id === "period") {
         this._flowPeriod = value;
         this._render();
@@ -546,7 +588,7 @@ class ActualBudgetPanel extends HTMLElement {
     const error = inst.error ? `<div class="card banner bad">Sync failed: ${esc(inst.error)}</div>` : "";
     if (this._tab === "settings") {
       // Don't rebuild a form that is being typed into
-      if (this.shadowRoot.activeElement?.type !== "number") this._main.innerHTML = error + this._settings();
+      if (this.shadowRoot.activeElement?.type !== "number" || !this._main.firstChild) this._main.innerHTML = error + this._settings();
       return;
     }
     if (this._tab === "transactions") return this._renderTransactions(error);
@@ -799,6 +841,50 @@ class ActualBudgetPanel extends HTMLElement {
 
   // -------------------------------------------------------------- settings
 
+  _notificationSettings() {
+    const mine = this._notifications();
+    const targets = [["persistent_notification", "Home Assistant's notification panel"]].concat(
+      [...new Set([...this._targets, ...mine.targets.filter((t) => t !== "persistent_notification")])].map((t) => [t, `notify.${t}`])
+    );
+    const row = (id, name) => `<tr><td>${esc(name)}</td>${REASONS.map(
+      ([reason, label]) =>
+        `<td><input type="checkbox" data-category="${esc(id)}" data-reason="${reason}" aria-label="${esc(name)}: ${label}" ${
+          (mine.categories[id] || []).includes(reason) ? "checked" : ""
+        }></td>`
+    ).join("")}</tr>`;
+    const categories = this._inst.data.categories.filter(
+      (c) => !c.is_income && (!c.hidden || mine.categories[c.id])
+    );
+    const groups = [...new Set(categories.map((c) => c.group))];
+    const chosen = Object.keys(mine.categories).length;
+
+    return `<h2>Notifications</h2><div class="card">
+        <div class="label">Send to</div>
+        ${targets
+          .map(
+            ([id, label]) =>
+              `<label class="setting"><span>${esc(label)}</span><input type="checkbox" data-target="${esc(id)}" ${mine.targets.includes(id) ? "checked" : ""}></label>`
+          )
+          .join("")}
+        <label class="setting"><span>"Running low" at this % left</span><input type="number" id="low" min="1" max="90" value="${mine.low_percent}"></label>
+        <div class="buttons"><button class="act" data-action="test">Send a test</button></div>
+      </div>
+      <details ${this._notifyOpen ? "open" : ""}><summary data-action="notify_open">Categories to watch${chosen ? ` (${chosen} set)` : ""}</summary>
+        <div class="card list"><table class="table">
+          <thead><tr><th>Category</th>${REASONS.map(([, label]) => `<th>${label}</th>`).join("")}</tr></thead>
+          <tbody>${row("*", "All categories")}${groups
+            .map(
+              (group) =>
+                `<tr><th colspan="4">${esc(group)}</th></tr>${categories
+                  .filter((c) => c.group === group)
+                  .map((c) => row(c.id, c.name))
+                  .join("")}`
+            )
+            .join("")}</tbody></table></div>
+        <div class="label">Each message says why it was sent. Turning one on starts from how things are now. Checked after every sync.</div>
+      </details>`;
+  }
+
   _settings() {
     const prefs = this._prefs;
     const select = (name, label) => `<label class="setting"><span>${label}</span><select data-pref="${name}">${CHOICES[name]
@@ -826,7 +912,7 @@ class ActualBudgetPanel extends HTMLElement {
         ${option("allow_edits", "Allow changes from this panel and Repairs")}
         ${option("admin_only", "Show the panel to administrators only")}
         <label class="setting"><span>Sync every (minutes)</span><input type="number" min="1" max="1440" data-option="scan_interval" value="${options.scan_interval}"></label>
-      </div>`;
+      </div>${this._notificationSettings()}`;
     }
     return `
       <h2>Appearance</h2><div class="card">
@@ -1040,6 +1126,8 @@ class ActualBudgetPanel extends HTMLElement {
       this._savePrefs({ sections: order });
     } else if (action === "flow") show({ category_id: id, month });
     else if (action === "suggest") this._suggestDialog(id);
+    else if (action === "test") this._call("test_notification", {}, "Test sent");
+    else if (action === "notify_open") this._notifyOpen = !target.parentElement.open;
     else if (action === "add") this._addDialog();
     else if (action === "uncategorized") show({ uncategorized: true });
     else if (action === "category") show({ category_id: id, month: month || this._inst.data.current_month });

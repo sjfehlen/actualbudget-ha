@@ -13,6 +13,7 @@ OPT_SCAN_INTERVAL = "scan_interval"
 OPT_ADMIN_ONLY = "admin_only"
 OPT_ALLOW_EDITS = "allow_edits"
 OPT_REPAIRS = "uncategorized_repairs"
+OPT_NOTIFICATIONS = "notifications"
 
 DEFAULT_SCAN_INTERVAL = 15  # minutes
 DEFAULT_ADMIN_ONLY = True

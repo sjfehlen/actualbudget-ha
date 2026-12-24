@@ -31,6 +31,7 @@ from .const import (
     SIGNAL_UPDATED,
 )
 from .coordinator import ActualBudgetConfigEntry, ActualBudgetCoordinator
+from .notifications import Notifier
 
 PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -94,12 +95,15 @@ async def async_setup_entry(
         await hass.async_add_executor_job(client.close)
         raise
     entry.runtime_data = coordinator
+    notifier = Notifier(hass, entry)
+    await notifier.async_load()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     @callback
     def updated() -> None:
         problem_repairs.async_sync(hass, entry)
+        notifier.async_check()
         async_dispatcher_send(hass, SIGNAL_UPDATED)
 
     entry.async_on_unload(coordinator.async_add_listener(updated))
@@ -151,6 +155,7 @@ async def async_remove_entry(
 ) -> None:
     """Delete the local copy of the budget and its repairs."""
     problem_repairs.async_clear(hass, entry.entry_id)
+    await Notifier(hass, entry).async_remove()
     await hass.async_add_executor_job(
         shutil.rmtree, _data_dir(hass, entry.data[CONF_FILE_ID]), True
     )

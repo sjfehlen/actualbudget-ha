@@ -66,6 +66,21 @@ stops at category groups.
 
 Administrators also see the budget's options there.
 
+## Notifications
+
+Under the gear button (administrators). Choose where messages go (any `notify` action, or Home
+Assistant's notification panel), then tick reasons for each category, or for all of them:
+
+| Reason | Sent when |
+|---|---|
+| Overspent | The category drops below zero |
+| Running low | What is left falls to the chosen percentage (default 20%) |
+| Spending | A new purchase appears in the category |
+
+Each message names its reason. They are checked after every sync, so they can lag by the sync
+interval. Turning a rule on starts from how things are now. Every notification also fires an
+`actualbudget_notification` event with `category`, `reason` and `message`, for automations.
+
 ## Options
 
 Under the gear button, or **Configure** on the integration. They apply to everyone.
