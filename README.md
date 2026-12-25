@@ -7,6 +7,16 @@
 A custom integration for [Actual Budget](https://actualbudget.org) that signs in with an
 **API key**, and adds an **Actual Budget** panel to the sidebar.
 
+![Overview on a desktop](docs/images/overview-desktop.png)
+
+| Overview on a phone | Budget | Transactions (dark) |
+|---|---|---|
+| ![Overview on a phone](docs/images/overview-phone.png) | ![Budget on a phone](docs/images/budget-phone.png) | ![Transactions on a phone](docs/images/transactions-phone.png) |
+
+![Budget on a desktop, dark](docs/images/budget-desktop-dark.png)
+
+*The screenshots show made-up data.*
+
 ## Requirements
 
 - Actual server **26.12** or later (the first release with API keys)
@@ -65,6 +75,14 @@ The header buttons add a transaction, run a bank sync, refresh and open the sett
 sync** imports new transactions from the banks linked in Actual, and only shows when an account
 is linked.
 
+On a phone the tabs sit at the bottom of the screen.
+
+**Back** (the browser button, the phone gesture or the arrow in the header) returns to the previous
+view inside the panel and closes an open dialog first. From the home view it leaves the panel.
+
+After 5 minutes without use the panel returns to the Overview, or to the tab chosen under **Open
+on**. A dialog you have typed into is left as it is.
+
 ### Transfers
 
 To turn two transactions into one transfer, open either of them and choose the other under
@@ -79,7 +97,7 @@ Tap the star next to a category on the Budget tab to show what is left in it on 
 ### Settings
 
 The gear button holds theme, spacing, text size, card corners, header labels,
-cents, blurred amounts, the opening tab, which Overview sections show and in what order, and
+cents, blurred amounts, the home tab (**Open on**), which Overview sections show and in what order, and
 cash flow options. These are saved for each Home Assistant user. On a phone the cash flow chart
 stops at category groups.
 

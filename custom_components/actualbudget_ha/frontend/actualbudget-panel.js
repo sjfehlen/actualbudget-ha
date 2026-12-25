@@ -9,6 +9,9 @@ const TABS = [
   ["accounts", "Accounts", "mdi:bank"],
 ];
 const PAGE = 100;
+const IDLE = 5 * 60 * 1000; // after this long untouched the panel goes home
+const VIEW_KEY = "actualbudget.view"; // last view and when it was last used
+const STATE_KEY = "actualbudgetPanel"; // our part of history.state
 
 const HUES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#4a3aa7", "#e34948", "#e87ba4", "#008300"];
 const PREFS_KEY = "actualbudget_panel";
@@ -35,7 +38,7 @@ const DEFAULT_PREFS = {
   labels: true,
   cents: true,
   privacy: false,
-  startTab: "last",
+  startTab: "overview",
   sections: Object.keys(SECTIONS),
   hiddenSections: [],
   recent: 8,
@@ -68,7 +71,7 @@ const CHOICES = {
   density: [["comfortable", "Comfortable"], ["compact", "Compact"]],
   text: [["small", "Small"], ["normal", "Normal"], ["large", "Large"]],
   corners: [["default", "Theme default"], ["square", "Square"], ["round", "Rounded"]],
-  startTab: [["last", "Last used"], ...TABS.map(([id, label]) => [id, label])],
+  startTab: TABS.map(([id, label]) => [id, label]),
   recent: [[5, "5"], [8, "8"], [15, "15"]],
   flowPeriod: PERIODS,
   flowDetail: [["categories", "Categories"], ["groups", "Groups only"]],
@@ -153,7 +156,7 @@ button.item:hover { background:var(--secondary-background-color); }
 .table th { border-top:0; font-size:12px; font-weight:500; color:var(--secondary-text-color); }
 .table th:first-child, .table td:first-child { text-align:left; width:40%; padding-left:14px; }
 .table th:last-child, .table td:last-child { padding-right:14px; }
-.link { background:none; border:0; padding:4px 0; font:inherit; color:inherit; cursor:pointer; text-align:left; }
+.link { background:none; border:0; padding:4px 0; min-height:32px; font:inherit; color:inherit; cursor:pointer; text-align:left; }
 .link.edit { color:var(--primary-color); text-align:right; }
 .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
 .toolbar input[type=search] { flex:1; min-width:160px; }
@@ -182,7 +185,7 @@ dialog label > input, dialog label > select { display:block; width:100%; margin-
 :host(.compact) .big { font-size:18px; }
 :host(.compact) h2 { margin-top:12px; }
 .bar .icon { display:flex; gap:6px; align-items:center; justify-content:center; padding:0 10px; font:inherit; font-size:14px; }
-.star { background:none; border:0; padding:4px 6px 4px 0; font:inherit; font-size:17px; cursor:pointer;
+.star { background:none; border:0; padding:4px 6px 4px 0; min-width:28px; min-height:32px; font:inherit; font-size:17px; cursor:pointer;
   color:var(--secondary-text-color); }
 .star[aria-pressed="true"] { color:#eda100; }
 button.favorite { font:inherit; color:inherit; text-align:left; cursor:pointer; }
@@ -203,7 +206,10 @@ details summary { cursor:pointer; min-height:44px; line-height:44px; font-weight
 details .table input { width:20px; min-height:20px; }
 details .table th:not(:first-child), details .table td:not(:first-child) { text-align:center; }
 @media (max-width: 700px) {
+  .bar { gap:4px; padding:0 8px; }
+  .bar .icon { padding:0 8px; }
   .bar .text { display:none; }
+  .toolbar input[type=search] { flex-basis:100%; }
   nav { position:fixed; left:0; right:0; bottom:0; z-index:2; padding-bottom:env(safe-area-inset-bottom);
     background:var(--app-header-background-color, var(--primary-color)); }
   nav button { flex:1 1 0; flex-direction:column; gap:2px; padding:6px 2px; font-size:12px; min-height:56px;
@@ -212,6 +218,9 @@ details .table th:not(:first-child), details .table td:not(:first-child) { text-
   main { padding-bottom:calc(88px + env(safe-area-inset-bottom)); }
   .table { font-size:13px; }
   .table th, .table td { padding-left:3px; padding-right:3px; }
+  .table th:first-child, .table td:first-child { width:34%; padding-left:10px; }
+  .table th:last-child, .table td:last-child { padding-right:8px; }
+  .setting .act { min-height:40px; min-width:40px; }
   .toast { bottom:calc(72px + env(safe-area-inset-bottom)); }
 }
 `;
@@ -222,8 +231,18 @@ class ActualBudgetPanel extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._instances = null;
     this._error = "";
-    this._tab = localStorage.getItem("actualbudget.tab") || "overview";
-    if (!TABS.some(([id]) => id === this._tab)) this._tab = "overview";
+    this._tab = "overview";
+    this._ready = false; // the opening view is chosen once preferences are in
+    this._restored = false;
+    this._popping = false;
+    this._dirty = false;
+    this._depth = 0;
+    this._active = Date.now();
+    this._saved = 0;
+    this._onPop = () => this._popped();
+    this._onLocation = () => this._located();
+    this._onVisible = () => document.visibilityState === "visible" && this._checkIdle();
+    this._onActivity = () => this._touch();
     this._prefs = { ...DEFAULT_PREFS };
     this._prefsLoaded = false;
     this._flowPeriod = null;
@@ -260,12 +279,25 @@ class ActualBudgetPanel extends HTMLElement {
   connectedCallback() {
     this._build();
     this._subscribe();
+    this._path = location.pathname.split("/")[1];
+    window.addEventListener("popstate", this._onPop);
+    window.addEventListener("location-changed", this._onLocation);
+    document.addEventListener("visibilitychange", this._onVisible);
+    this._idleTimer = setInterval(() => this._checkIdle(), 10000);
+    this._restore();
   }
 
   disconnectedCallback() {
     this._unsubscribe();
     clearTimeout(this._toastTimer);
     clearTimeout(this._searchTimer);
+    clearInterval(this._idleTimer);
+    window.removeEventListener("popstate", this._onPop);
+    window.removeEventListener("location-changed", this._onLocation);
+    document.removeEventListener("visibilitychange", this._onVisible);
+    // Leaving closes any dialog; choose the view afresh if this element comes back
+    this._dialog?.open && this._dialog.close();
+    this._restored = this._ready = this._popping = false;
   }
 
   // ------------------------------------------------------------------ data
@@ -316,7 +348,8 @@ class ActualBudgetPanel extends HTMLElement {
     } catch {
       this._prefs = { ...DEFAULT_PREFS };
     }
-    if (this._prefs.startTab !== "last") this._tab = this._prefs.startTab;
+    this._prefsReady = true;
+    this._restore();
     if (this._main) this._redraw();
   }
 
@@ -414,6 +447,7 @@ class ActualBudgetPanel extends HTMLElement {
       <header>
         <div class="bar">
           <ha-menu-button></ha-menu-button>
+          <button class="icon back" data-action="back" title="Back" aria-label="Back" hidden><ha-icon icon="mdi:arrow-left"></ha-icon></button>
           <h1>Actual Budget</h1>
           <select id="instance" aria-label="Budget" hidden></select>
           ${[
@@ -480,10 +514,12 @@ class ActualBudgetPanel extends HTMLElement {
         this._list = null;
         this._main.innerHTML = "";
         this._render();
+        this._remember();
       } else if (ev.target.id === "account") {
         this._filter.account_id = ev.target.value || undefined;
         this._limit = PAGE;
         this._render();
+        this._remember();
       }
     });
     this.shadowRoot.addEventListener("input", (ev) => {
@@ -491,7 +527,20 @@ class ActualBudgetPanel extends HTMLElement {
       this._filter.search = ev.target.value;
       this._limit = PAGE;
       clearTimeout(this._searchTimer);
-      this._searchTimer = setTimeout(() => this._loadList(this._query()), 250);
+      this._searchTimer = setTimeout(() => {
+        this._loadList(this._query());
+        this._remember();
+      }, 250);
+    });
+    for (const type of ["pointerdown", "keydown", "input", "wheel", "touchmove", "scroll"]) {
+      this.addEventListener(type, this._onActivity, { passive: true });
+    }
+    this.shadowRoot.addEventListener("scroll", this._onActivity, { capture: true, passive: true });
+    this._dialog.addEventListener("input", () => (this._dirty = true));
+    this._dialog.addEventListener("change", () => (this._dirty = true));
+    // Escape, Cancel and Save also take the dialog's history step back
+    this._dialog.addEventListener("close", () => {
+      if (this.isConnected && history.state?.[STATE_KEY]?.dialog) this._back();
     });
     this._syncMenu();
     this._applyLook();
@@ -508,7 +557,7 @@ class ActualBudgetPanel extends HTMLElement {
   _syncButtons() {
     const inst = this._inst;
     const busy = this._busy || inst?.syncing;
-    for (const button of this.shadowRoot.querySelectorAll(".bar [data-action]")) {
+    for (const button of this.shadowRoot.querySelectorAll(".bar [data-action]:not(.back)")) {
       const action = button.dataset.action;
       button.querySelector(".text").hidden = !this._prefs.labels;
       if (action === "settings") continue;
@@ -527,14 +576,166 @@ class ActualBudgetPanel extends HTMLElement {
     this._toastTimer = setTimeout(() => (this._toast.hidden = true), 5000);
   }
 
-  _go(tab) {
-    this._tab = tab;
-    localStorage.setItem("actualbudget.tab", tab);
-    this._main.innerHTML = "";
+  // ------------------------------------------------------------ navigation
+  // The history entry at depth 0 is always the home view; every step away from
+  // it (a tab, a drill-down, a dialog) is one more entry, so Back undoes it.
+
+  get _homeTab() {
+    return TABS.some(([id]) => id === this._prefs.startTab) ? this._prefs.startTab : "overview";
+  }
+
+  _homeView() {
+    return { tab: this._homeTab, filter: { search: "" }, month: null };
+  }
+
+  _view() {
+    return { tab: this._tab, filter: { ...this._filter }, month: this._month };
+  }
+
+  _sameView(a, b) {
+    const key = (v) =>
+      JSON.stringify([v.tab, Object.entries(v.filter || {}).filter(([, x]) => x).sort(), v.tab === "budget" ? v.month : null]);
+    return key(a) === key(b);
+  }
+
+  _write(method, depth, dialog = false) {
+    const state = { ...this._view(), depth, ...(dialog ? { dialog } : {}) };
+    history[method]({ ...history.state, [STATE_KEY]: state }, "");
+    this._depth = depth;
+    this._syncBack();
+  }
+
+  // Keep the current history entry and the stored last view up to date
+  _remember() {
+    const state = history.state?.[STATE_KEY];
+    if (state && !this._popping) this._write("replaceState", state.depth, state.dialog);
+    this._store();
+  }
+
+  _store() {
+    this._saved = Date.now();
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ ...this._view(), active: this._active }));
+  }
+
+  _touch() {
+    this._active = Date.now();
+    this._idled = false;
+    if (this._ready && this._active - this._saved > 2000) this._store();
+  }
+
+  _syncBack() {
+    const back = this.shadowRoot.querySelector(".back");
+    if (!back) return;
+    back.hidden = !this._depth;
+    this.shadowRoot.querySelector("ha-menu-button").hidden = !!this._depth;
+  }
+
+  // Choose the view to open on: where this history entry or the last visit left
+  // off, unless that was too long ago
+  _restore() {
+    if (this._restored || !this._prefsReady || !this.isConnected) return;
+    this._restored = this._ready = true;
+    let last = null;
+    try {
+      last = JSON.parse(localStorage.getItem(VIEW_KEY));
+    } catch {
+      /* nothing usable stored */
+    }
+    const fresh = !!last && Date.now() - last.active < IDLE && TABS.concat([["settings"]]).some(([id]) => id === last.tab);
+    this._active = Date.now();
+    const state = history.state?.[STATE_KEY];
+    if (state?.depth) {
+      // Back on an entry of ours, after a reload or a visit to another page
+      this._depth = state.depth;
+      if (fresh && !state.dialog) this._apply(state);
+      else {
+        this._apply(fresh ? state : this._homeView());
+        this._back(fresh ? 1 : state.depth);
+      }
+    } else {
+      this._apply(this._homeView());
+      this._write("replaceState", 0);
+      if (fresh && !this._sameView(last, this._homeView())) {
+        this._apply(last);
+        this._write("pushState", 1);
+      }
+    }
+    this._store();
+  }
+
+  _apply(view) {
+    this._tab = view.tab;
+    this._filter = { search: "", ...view.filter };
+    this._month = view.month;
+    this._limit = PAGE;
     this._listKey = "";
     this._list = null;
+    this._syncBack();
+    if (!this._main) return;
+    this._main.innerHTML = "";
     this._render();
     this.scrollTop = 0;
+  }
+
+  // Open a view as a new history step
+  _go(tab, filter = {}) {
+    if (!this._ready || this._popping) return;
+    const view = { tab, filter: { search: "", ...filter }, month: tab === "budget" ? this._month : null };
+    if (this._sameView(view, this._view())) return void (this.scrollTop = 0);
+    // Going home unwinds to the first entry, so Back there leaves the panel
+    if (this._depth && this._sameView({ ...view, month: null }, this._homeView())) return this._back(this._depth);
+    this._apply(view);
+    this._write("pushState", this._depth + 1);
+    this._store();
+  }
+
+  _back(steps = 1) {
+    if (this._popping || !steps) return;
+    this._popping = true;
+    history.go(-steps);
+  }
+
+  _ours() {
+    return location.pathname.split("/")[1] === this._path;
+  }
+
+  _popped() {
+    this._popping = false;
+    if (!this._ready || !this._ours()) return;
+    const state = history.state?.[STATE_KEY];
+    if (!state) return;
+    // A dialog can't be reopened by going forward
+    if (state.dialog && !this._dialog.open) return this._back();
+    this._depth = state.depth;
+    if (!state.dialog && this._dialog.open) this._dialog.close();
+    const view = state.depth ? state : this._homeView();
+    if (this._sameView(view, this._view())) this._syncBack();
+    else this._apply(view);
+    this._remember();
+  }
+
+  // Home Assistant navigated here again (its sidebar): that entry is a fresh start
+  _located() {
+    if (!this._ready || !this._ours() || history.state?.[STATE_KEY]) return;
+    if (this._dialog.open) this._dialog.close();
+    this._apply(this._homeView());
+    this._write("replaceState", 0);
+    this._store();
+  }
+
+  _checkIdle() {
+    if (!this._ready || this._idled || this._popping || this._busy || Date.now() - this._active < IDLE) return;
+    // Never throw away something half typed
+    if (this._dialog.open && this._dirty) return;
+    const field = this.shadowRoot.activeElement;
+    if (this._tab === "settings" && field?.type === "number" && field.value !== field.defaultValue) return;
+    this._idled = true;
+    if (this._dialog.open) this._dialog.close();
+    this._flowPeriod = null;
+    const steps = history.state?.[STATE_KEY]?.depth;
+    this._apply(this._homeView());
+    if (steps) this._back(steps);
+    else this._store();
   }
 
   // ---------------------------------------------------------------- render
@@ -558,7 +759,7 @@ class ActualBudgetPanel extends HTMLElement {
 
   _render() {
     if (!this._main) return;
-    const inst = this._inst;
+    const inst = this._ready ? this._inst : undefined;
     for (const tab of this.shadowRoot.querySelectorAll("nav button")) {
       tab.setAttribute("aria-selected", String(tab.dataset.tab === this._tab));
     }
@@ -571,7 +772,7 @@ class ActualBudgetPanel extends HTMLElement {
     }
     this._syncButtons();
     if (!inst) {
-      const text = this._error || (this._instances ? "No budget is loaded." : "Loading…");
+      const text = this._error || (this._ready && this._instances ? "No budget is loaded." : "Loading…");
       this._main.innerHTML = `<div class="empty">${esc(text)}</div>`;
       return;
     }
@@ -1077,23 +1278,17 @@ class ActualBudgetPanel extends HTMLElement {
   // --------------------------------------------------------------- actions
 
   _onClick(ev) {
+    if (!this._ready) return;
     const tab = ev.target.closest("[data-tab]");
     if (tab) {
-      if (tab.dataset.tab === "transactions") {
-        this._filter = { search: "" };
-        this._limit = PAGE;
-      }
       return this._go(tab.dataset.tab);
     }
     const target = ev.target.closest("[data-action]");
     if (!target || target.disabled) return;
     const { action, id, month } = target.dataset;
-    const show = (filter) => {
-      this._filter = { search: "", ...filter };
-      this._limit = PAGE;
-      this._go("transactions");
-    };
-    if (action === "sync") this._call("sync", {}, "Up to date");
+    const show = (filter) => this._go("transactions", filter);
+    if (action === "back") this._back();
+    else if (action === "sync") this._call("sync", {}, "Up to date");
     else if (action === "bank_sync") {
       this._notify("Asking your bank for new transactions…");
       this._call("bank_sync", {}, (r) => {
@@ -1118,17 +1313,26 @@ class ActualBudgetPanel extends HTMLElement {
     else if (action === "uncategorized") show({ uncategorized: true });
     else if (action === "category") show({ category_id: id, month: month || this._inst.data.current_month });
     else if (action === "account") show({ account_id: id });
-    else if (action === "clear") show({});
-    else if (action === "toggle_uncategorized") {
+    else if (action === "clear") {
+      this._filter = { search: "" };
+      this._limit = PAGE;
+      this._main.innerHTML = "";
+      this._listKey = "";
+      this._list = null;
+      this._render();
+      this._remember();
+    } else if (action === "toggle_uncategorized") {
       this._filter.uncategorized = !this._filter.uncategorized;
       this._limit = PAGE;
       this._render();
+      this._remember();
     } else if (action === "more") {
       this._limit += PAGE;
       this._loadList(this._query());
     } else if (action === "month") {
       this._month = id;
       this._render();
+      this._remember();
     } else if (action === "budget") this._budgetDialog(id);
     else if (action === "transaction" && this._inst.allow_edits) this._transactionDialog(id);
     else if (action === "cancel") this._dialog.close();
@@ -1160,7 +1364,11 @@ class ActualBudgetPanel extends HTMLElement {
       <h3>${esc(title)}</h3>${fields}
       <div class="buttons"><button type="button" class="act" data-action="cancel">Cancel</button>
       <button type="submit" class="act solid">${save}</button></div></form>`;
-    this._dialog.showModal();
+    this._dirty = false;
+    if (!this._dialog.open) {
+      this._dialog.showModal();
+      this._write("pushState", this._depth + 1, true);
+    }
   }
 
   _budgetDialog(categoryId) {
@@ -1180,6 +1388,7 @@ class ActualBudgetPanel extends HTMLElement {
     const t = this._list?.transactions.find((row) => row.id === transactionId);
     if (!t) return;
     const entry = this._inst.entry_id;
+    const view = this._view();
     let candidates = [];
     if (!t.transfer && !t.split) {
       try {
@@ -1192,7 +1401,8 @@ class ActualBudgetPanel extends HTMLElement {
         this._notify(err?.message || String(err));
       }
     }
-    if (this._inst.entry_id !== entry) return;
+    // The user may have moved on while the list was loading
+    if (this._inst.entry_id !== entry || !this.isConnected || this._popping || !this._sameView(view, this._view())) return;
     const takesCategory = !t.transfer || t.needs_category || t.category_id;
     const category = takesCategory
       ? `<label>Category<select name="category">${this._categoryOptions(t.category_id)}</select></label>`
