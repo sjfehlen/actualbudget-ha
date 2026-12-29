@@ -87,6 +87,12 @@ async def test_setup_and_sensors(hass, server):
     assert DOMAIN not in hass.data["frontend_panels"]
 
 
+async def test_currency_must_be_a_code(hass, server):
+    result = await add(hass, server, currency="<b>")
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"currency": "invalid_currency"}
+
+
 async def test_panel_reads_and_writes(hass, server, hass_ws_client):
     entry = (await add(hass, server))["result"]
     client = await hass_ws_client(hass)

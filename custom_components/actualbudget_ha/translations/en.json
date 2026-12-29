@@ -42,6 +42,7 @@
       "cannot_connect": "Could not reach the server",
       "ssl_error": "The server's certificate could not be verified",
       "invalid_auth": "The API key was rejected. It starts with actual_ and needs Actual 26.12 or later.",
+      "invalid_currency": "Enter a three-letter currency code such as USD",
       "no_budgets": "This key cannot open any budget",
       "budget_not_found": "This key cannot open that budget",
       "encryption_failed": "The encryption password is missing or wrong",

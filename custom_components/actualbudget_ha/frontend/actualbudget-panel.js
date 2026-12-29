@@ -742,7 +742,7 @@ class ActualBudgetPanel extends HTMLElement {
 
   // For HTML; blurred when amounts are hidden
   _money(value, blank = "—") {
-    return `<span class="money">${this._amount(value, blank)}</span>`;
+    return `<span class="money">${esc(this._amount(value, blank))}</span>`;
   }
 
   // Plain text, for titles and other places that can't hold markup

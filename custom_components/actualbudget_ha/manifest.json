@@ -17,7 +17,8 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/sjfehlen/actualbudget-ha/issues",
   "requirements": [
-    "actualpy==0.23.0"
+    "actualpy==0.23.0",
+    "sqlmodel>=0.0.18"
   ],
-  "version": "2.1.0"
+  "version": "2.1.1"
 }

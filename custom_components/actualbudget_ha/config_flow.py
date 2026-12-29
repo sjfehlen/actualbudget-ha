@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -116,7 +117,9 @@ class ActualBudgetConfigFlow(ConfigFlow, domain=DOMAIN):
                 data.get(CONF_ENCRYPTION_PASSWORD),
             )
             try:
-                if budget["encrypted"] and not data.get(CONF_ENCRYPTION_PASSWORD):
+                if not re.fullmatch("[A-Z]{3}", data[CONF_CURRENCY]):
+                    errors[CONF_CURRENCY] = "invalid_currency"
+                elif budget["encrypted"] and not data.get(CONF_ENCRYPTION_PASSWORD):
                     errors["base"] = "encryption_failed"
                 else:
                     await self.hass.async_add_executor_job(
